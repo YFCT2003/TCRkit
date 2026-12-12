@@ -1,0 +1,163 @@
+"""Input manifests and pinned resources, checked before any scientific processing (spec §3.1, §4.8, §9)."""
+import pytest
+
+from conftest import edit_json, edit_yaml
+from tcrkit.config import ConfigError
+from tcrkit.io import InputError
+from tcrkit.run import validate
+
+pytestmark = pytest.mark.unit
+
+
+def run_validate(mini):
+    return validate(mini / "config.yaml", mini / "resources")
+
+
+def test_fixture_validates(mini):
+    v = run_validate(mini)
+    assert v.ipd_release == "3.55.0"
+    assert [a["asset_id"] for a in v.assets] == [
+        "mini.corpus",
+        "mini_ref.train",
+        "mini_ref.validation",
+        "mini_ref.test",
+    ]
+    assert sum(a["row_count"] for a in v.assets) == 12
+
+
+def test_source_record_fields(mini):
+    """§3.1: name, version, acquisition date, URL, checksum, parsed count, column mapping,
+    label semantics and known coverage gaps are recorded for every source."""
+    corpus, train = run_validate(mini).assets[:2]
+    assert corpus["source"] == "mini_corpus"
+    assert corpus["dataset_version"] == "2026-12-12"
+    assert corpus["acquired_on"] == "2026-12-12"
+    assert corpus["source_url"] is None
+    assert corpus["sha256"].startswith("1b64eb27")
+    assert corpus["accepted_count"] == 5
+    assert corpus["column_mapping"] == {"cdr3b": "cdr3_beta", "epitope": "peptide", "hla": "mhc", "label": "label"}
+    assert corpus["label_semantics"]["1"] == "experimental_positive"
+    assert corpus["known_coverage_gaps"] == ["hand-written test fixture"]
+
+    # piste adapter supplies its own mapping; absent optional metadata stays absent, not invented
+    assert train["column_mapping"]["cdr3b"] == "CDR3"
+    assert train["acquired_on"] is None
+    assert train["known_coverage_gaps"] == []
+    assert train["model_id"] == "mini_ref"
+    assert train["split"] == "train"
+
+
+@pytest.mark.parametrize("status", ["verified_complete", "declared_complete", "partial", "unavailable"])
+def test_coverage_status_preserved(mini, status):
+    """§4.8: coverage_status is read and kept as declared; no downgrade here."""
+    edit_json(mini / "reference_manifest.json", lambda m: m["reference_model"].update(coverage_status=status))
+    v = run_validate(mini)
+    assert {a["coverage_status"] for a in v.assets if a["role"] == "reference_model"} == {status}
+
+
+def test_unknown_coverage_status_rejected(mini):
+    edit_json(mini / "reference_manifest.json", lambda m: m["reference_model"].update(coverage_status="complete"))
+    with pytest.raises(InputError, match="coverage_status"):
+        run_validate(mini)
+
+
+@pytest.mark.parametrize("split", ["dev", "val", "Train", "", None])
+def test_reference_split_must_be_train_validation_test(mini, split):
+    edit_json(mini / "reference_manifest.json", lambda m: m["inputs"][1].update(split=split))
+    with pytest.raises(InputError, match="split"):
+        run_validate(mini)
+
+
+def test_sha256_mismatch_names_file(mini):
+    with open(mini / "ref_val.csv", "a", encoding="utf-8") as f:
+        f.write("CASSX,AAAAAAAAA,HLA-A02:01,1,X,9.0\n")
+    with pytest.raises(InputError, match=r"ref_val\.csv.*sha256"):
+        run_validate(mini)
+
+
+@pytest.mark.parametrize(
+    "counts, expected",
+    [
+        ({"row_count": 4}, r"row_count: expected 4, found 3"),
+        ({"accepted_count": 2}, r"accepted_count: expected 2, found 3"),
+        ({"label_counts": {"0": 2, "1": 1}}, r"label_counts: expected \{'0': 2, '1': 1\}, found \{'0': 1, '1': 2\}"),
+    ],
+)
+def test_expected_counts_mismatch_names_file_and_difference(mini, counts, expected):
+    edit_json(mini / "reference_manifest.json", lambda m: m["inputs"][0]["expected_counts"].update(counts))
+    with pytest.raises(InputError, match=r"ref_train\.csv.*" + expected):
+        run_validate(mini)
+
+
+def test_undeclared_label_is_not_accepted(mini):
+    """A label with no declared meaning cannot be interpreted, so the row is not accepted."""
+    edit_json(mini / "corpus_manifest.json", lambda m: m["corpus"]["label_semantics"].pop("0"))
+    with pytest.raises(InputError, match=r"corpus\.csv.*accepted_count: expected 5, found 4"):
+        run_validate(mini)
+
+
+def test_missing_file(mini):
+    (mini / "ref_test.csv").unlink()
+    with pytest.raises(InputError, match=r"ref_test\.csv"):
+        run_validate(mini)
+
+
+def test_unknown_manifest_key_rejected(mini):
+    edit_json(mini / "reference_manifest.json", lambda m: m["inputs"][0].update(sha265="x"))
+    with pytest.raises(InputError, match="sha265"):
+        run_validate(mini)
+
+
+def test_unknown_adapter(mini):
+    edit_json(mini / "reference_manifest.json", lambda m: m["inputs"][0].update(adapter="nope"))
+    with pytest.raises(InputError, match="adapter 'nope'"):
+        run_validate(mini)
+
+
+def test_generic_table_requires_mapped_columns(mini):
+    edit_json(mini / "corpus_manifest.json", lambda m: m["inputs"][0]["column_mapping"].update(cdr3b="cdr3"))
+    with pytest.raises(InputError, match=r"corpus\.csv.*'cdr3'"):
+        run_validate(mini)
+
+
+def test_generic_table_requires_column_mapping(mini):
+    edit_json(mini / "corpus_manifest.json", lambda m: m["inputs"][0].pop("column_mapping"))
+    with pytest.raises(InputError, match="column_mapping"):
+        run_validate(mini)
+
+
+def test_reference_data_not_accepted_as_corpus(mini):
+    """§3.1: reference history is never silently mixed into the user corpus."""
+    edit_yaml(mini / "config.yaml", lambda d: d["inputs"].update(corpus_manifest="reference_manifest.json"))
+    with pytest.raises(InputError, match="corpus"):
+        run_validate(mini)
+
+
+def test_duplicate_asset_id_rejected(mini):
+    edit_json(mini / "reference_manifest.json", lambda m: m["inputs"][1].update(asset_id="mini_ref.train"))
+    with pytest.raises(InputError, match="mini_ref.train"):
+        run_validate(mini)
+
+
+def test_config_errors_come_first(mini):
+    edit_yaml(mini / "config.yaml", lambda d: d.update(surprise=1))
+    with pytest.raises(ConfigError):
+        run_validate(mini)
+
+
+def test_ipd_release_not_present(mini):
+    """§9: the configured IPD-IMGT/HLA release must be the one actually on disk."""
+    edit_yaml(mini / "config.yaml", lambda d: d["resources"].update(ipd_imgt_hla_release="3.56.0"))
+    with pytest.raises(InputError, match=r"3\.56\.0.*available: 3\.55\.0"):
+        run_validate(mini)
+
+
+def test_ipd_release_content_mismatch(mini):
+    """§9: a directory named for one release holding another release's data is never used."""
+    allelelist = mini / "resources" / "ipd_imgt_hla" / "3.55.0" / "Allelelist.txt"
+    allelelist.write_text(
+        allelelist.read_text(encoding="utf-8").replace("IPD-IMGT/HLA 3.55.0", "IPD-IMGT/HLA 3.54.0"),
+        encoding="utf-8",
+    )
+    with pytest.raises(InputError, match=r"3\.54\.0"):
+        run_validate(mini)

@@ -1,0 +1,31 @@
+{
+  "schema_version": "3",
+  "corpus": {
+    "source": "mini_corpus",
+    "dataset_version": "2026-12-12",
+    "parser_version": "1",
+    "acquired_on": "2026-12-12",
+    "source_url": null,
+    "label_semantics": {
+      "0": "experimental_negative",
+      "1": "experimental_positive"
+    },
+    "known_coverage_gaps": ["hand-written test fixture"]
+  },
+  "inputs": [
+    {
+      "asset_id": "mini.corpus",
+      "namespace": "mini",
+      "role": "user_corpus",
+      "adapter": "generic_table",
+      "path": "corpus.csv",
+      "column_mapping": {"cdr3b": "cdr3_beta", "epitope": "peptide", "hla": "mhc", "label": "label"},
+      "sha256": "1b64eb27a199fc0819e0fb9f23d4a6a41a2c1d38f0bab5653da553de78636ac3",
+      "expected_counts": {
+        "row_count": 5,
+        "accepted_count": 5,
+        "label_counts": {"0": 1, "1": 4}
+      }
+    }
+  ]
+}

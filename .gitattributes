@@ -1,0 +1,2 @@
+# Fixture bytes are pinned by sha256 in their manifests: never rewrite line endings.
+tests/fixtures/** -text

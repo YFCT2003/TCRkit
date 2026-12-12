@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tcrkit"
+version = "0.1.0"
+description = "Auditable TCR-HLA-Epitope benchmark dataset curation toolkit"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas",
+    "pydantic>=2",
+    "PyYAML",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+tcrkit = "tcrkit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = [
+    "unit: module-level unit tests",
+    "oracle: optimised implementation vs exhaustive oracle",
+    "stage: per-stage input/output contract tests",
+    "acceptance: spec section 11 acceptance scenarios (merge gate)",
+]

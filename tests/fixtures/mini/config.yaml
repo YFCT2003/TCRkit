@@ -1,0 +1,25 @@
+schema_version: '2'
+inputs:
+  corpus_manifest: corpus_manifest.json
+  reference_manifest: reference_manifest.json
+resources:
+  ipd_imgt_hla_release: '3.55.0'
+  evidence_policy_version: 'mini-v1'
+  antigen_taxonomy: lu9_v1
+task:
+  epitope_lengths: [9]
+  cdr3_length_range: [10, 20]
+  cross_reactivity: strict_exclusion
+isolation:
+  cdr3:
+    min_allowed_distance: 2
+  epitope:
+    min_allowed_distance: 1
+split:
+  target_ratios: {train: 0.8, internal_test: 0.1, external_test: 0.1}
+  minimum_sizes:
+    min_positives_per_split: 1
+    min_distinct_epitopes_per_split: null
+random:
+  split_seed: 42
+  sampling_seed: 42

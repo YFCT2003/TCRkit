@@ -1,0 +1,46 @@
+{
+  "schema_version": "3",
+  "reference_model": {
+    "model_id": "mini_ref",
+    "dataset_version": "2026-12-12",
+    "source": "mini_ref",
+    "parser_version": "1",
+    "coverage_status": "declared_complete",
+    "label_semantics": {
+      "0": "historical_negative",
+      "1": "historical_positive"
+    }
+  },
+  "inputs": [
+    {
+      "asset_id": "mini_ref.train",
+      "namespace": "mini_ref",
+      "role": "reference_model",
+      "adapter": "piste",
+      "split": "train",
+      "path": "ref_train.csv",
+      "sha256": "7bd7e9b9c63bad916d90a6f2189c4bd7b1f07ad48db95dfffe3aa3045aa5c591",
+      "expected_counts": {"row_count": 3, "accepted_count": 3, "label_counts": {"0": 1, "1": 2}}
+    },
+    {
+      "asset_id": "mini_ref.validation",
+      "namespace": "mini_ref",
+      "role": "reference_model",
+      "adapter": "piste",
+      "split": "validation",
+      "path": "ref_val.csv",
+      "sha256": "c7ae3659e1e88bbb8364755de0b9d1df0eb9aea17af17ef0f7bd58ad18b99844",
+      "expected_counts": {"row_count": 2, "accepted_count": 2, "label_counts": {"0": 1, "1": 1}}
+    },
+    {
+      "asset_id": "mini_ref.test",
+      "namespace": "mini_ref",
+      "role": "reference_model",
+      "adapter": "piste",
+      "split": "test",
+      "path": "ref_test.csv",
+      "sha256": "8397d0ceb8e896606993861b7450de576f41f78793862c5858d1836b4e1bff72",
+      "expected_counts": {"row_count": 2, "accepted_count": 2, "label_counts": {"0": 1, "1": 1}}
+    }
+  ]
+}

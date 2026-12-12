@@ -1,0 +1,9 @@
+# file: Allelelist.txt
+# date: 2023-12-15
+# version: IPD-IMGT/HLA 3.55.0
+# origin: test fixture subset (not the full release)
+AlleleID,Allele
+HLA00001,A*01:01:01:01
+HLA00005,A*02:01:01:01
+HLA00037,A*03:01:01:01
+HLA00132,B*07:02:01:01
