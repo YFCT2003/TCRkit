@@ -54,7 +54,9 @@ otherwise validation stops: releases are never mixed. A small test subset lives 
 ## Input manifests
 
 Two JSON (or YAML) manifests in the structure of `example_data/PISTE/manifest.json`. Paths inside a
-manifest are relative to the manifest. Annotated example (comments are not valid JSON):
+manifest are relative to the manifest. All metadata values are strings: in YAML, quote dates and
+versions (`dataset_version: '2026-10-21'`), otherwise YAML reads them as dates or numbers and
+validation rejects them. Annotated example (comments are not valid JSON):
 
 ```jsonc
 {

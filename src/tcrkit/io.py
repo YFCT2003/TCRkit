@@ -131,7 +131,8 @@ def check_asset(entry: InputEntry, meta: SourceMeta, base_dir: Path) -> dict:
     label_counts = {k: int(n) for k, n in sorted(table[mapping["label"]].value_counts().items())}
     found = {"row_count": len(table), "accepted_count": len(table), "label_counts": label_counts}
     expected = entry.expected_counts.model_dump()
-    expected["label_counts"] = dict(sorted(expected["label_counts"].items()))
+    # a label declared with count 0 is never observed, so it cannot appear in found
+    expected["label_counts"] = {k: n for k, n in sorted(expected["label_counts"].items()) if n}
     diffs = [f"{k}: expected {expected[k]}, found {found[k]}" for k in found if found[k] != expected[k]]
     if diffs:
         raise InputError(f"{file}: expected_counts mismatch: {'; '.join(diffs)}")

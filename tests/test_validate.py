@@ -111,6 +111,12 @@ def test_expected_counts_mismatch_names_file_and_difference(mini, counts, expect
         run_validate(mini)
 
 
+def test_zero_count_label_in_manifest_matches(mini):
+    edit_json(mini / "corpus_manifest.json", lambda m: m["inputs"][0]["expected_counts"]["label_counts"].update({"2": 0}))
+    edit_json(mini / "corpus_manifest.json", lambda m: m["corpus"]["label_semantics"].update({"2": "not_measured"}))
+    run_validate(mini)
+
+
 def test_undeclared_label_is_an_input_error(mini):
     """§3.1: a label value with no declared meaning makes the file uninterpretable; it is not
     silently dropped (which would mix label mapping into row acceptance)."""
