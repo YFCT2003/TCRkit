@@ -51,7 +51,9 @@ class Task(StrictModel):
     cross_reactivity: Literal["strict_exclusion", "retain_and_flag"] = "strict_exclusion"
 
     @model_validator(mode="after")
-    def _range_ordered(self):
+    def _check(self):
+        if len(set(self.epitope_lengths)) != len(self.epitope_lengths):
+            raise ValueError(f"epitope_lengths: duplicate values in {self.epitope_lengths}")
         r = self.cdr3_length_range
         if r is not None and r[0] > r[1]:
             raise ValueError(f"cdr3_length_range: min {r[0]} > max {r[1]}")

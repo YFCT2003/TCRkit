@@ -16,7 +16,7 @@ def test_example_config_is_schema_valid():
 
 def test_fixture_config_loads(mini):
     cfg = load_config(mini / "config.yaml")
-    assert cfg.resources.ipd_imgt_hla_release == "3.55.0"
+    assert cfg.resources.ipd_imgt_hla_release == "3.66.0"
     assert cfg.isolation.cdr3.min_allowed_distance == 2
 
 
@@ -101,6 +101,13 @@ def test_bad_cdr3_length_range(mini, value):
         load_config(mini / "config.yaml")
 
 
+@pytest.mark.parametrize("value", [[9, 9], [9, 10, 9], [], [0]])
+def test_bad_epitope_lengths(mini, value):
+    edit_yaml(mini / "config.yaml", lambda d: d["task"].update(epitope_lengths=value))
+    with pytest.raises(ConfigError, match="epitope_lengths"):
+        load_config(mini / "config.yaml")
+
+
 @pytest.mark.parametrize("value", [0, -1, "2", 1.5, True])
 def test_bad_min_allowed_distance(mini, value):
     edit_yaml(mini / "config.yaml", lambda d: d["isolation"]["cdr3"].update(min_allowed_distance=value))
@@ -135,3 +142,40 @@ def test_resolved_config_echoes_user_config_and_all_constants(mini, tmp_path):
     out = tmp_path / "resolved_config.yaml"
     out.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
     assert yaml.safe_load(out.read_text(encoding="utf-8")) == resolved
+
+
+def _leaf_paths(d, prefix=""):
+    for k, v in d.items():
+        if isinstance(v, dict) and v:
+            yield from _leaf_paths(v, f"{prefix}{k}.")
+        else:
+            yield f"{prefix}{k}"
+
+
+def test_resolved_config_records_defaults_and_overrides(mini):
+    """§9: every effective parameter -- user value, default, or fixed constant -- is echoed."""
+
+    def strip_defaulted(d):
+        d.pop("random")
+        d["task"].pop("epitope_lengths")
+        d["task"].pop("cross_reactivity")
+        d["resources"].pop("antigen_taxonomy")
+
+    edit_yaml(mini / "config.yaml", strip_defaulted)
+    resolved = resolved_config(load_config(mini / "config.yaml"))
+    assert resolved["random"] == {"split_seed": 42, "sampling_seed": 42}
+    assert resolved["task"]["epitope_lengths"] == [9]
+    assert resolved["task"]["cross_reactivity"] == "strict_exclusion"
+    assert resolved["resources"]["antigen_taxonomy"] == "lu9_v1"
+
+    edit_yaml(mini / "config.yaml", lambda d: d.update(random={"split_seed": 7}))
+    edit_yaml(mini / "config.yaml", lambda d: d["task"].update(epitope_lengths=[9, 10]))
+    resolved = resolved_config(load_config(mini / "config.yaml"))
+    assert resolved["random"] == {"split_seed": 7, "sampling_seed": 42}
+    assert resolved["task"]["epitope_lengths"] == [9, 10]
+
+
+def test_resolved_config_has_every_schema_key(mini):
+    full = yaml.safe_load((mini / "config.yaml").read_text(encoding="utf-8"))
+    resolved = resolved_config(load_config(mini / "config.yaml"))
+    assert set(_leaf_paths(full)) | set(FIXED_CONSTANTS) == set(_leaf_paths(resolved))

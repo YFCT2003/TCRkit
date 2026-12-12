@@ -7,7 +7,7 @@ Specification: `docs/TCRkit_V1_Development_Plan_Revised.md`; architecture: `docs
 mamba env create -f environment.yml   # creates env "TCRkit" and installs tcrkit (editable)
 mamba activate TCRkit
 pytest
-tcrkit validate --config tests/fixtures/mini/config.yaml --resources tests/fixtures/mini/resources
+tcrkit validate --config configs/example.yaml --resources tests/fixtures/mini/resources
 ```
 
 ## Command line
@@ -33,23 +33,38 @@ expected counts. It reports the number of sources, files and records, and each s
 
 ## Configuration
 
-See `configs/example.yaml` (commented) and spec §9. The key set is closed; the eight V1 fixed
-semantic constants (e.g. `task.target_mhc_class = I`) are not configuration keys and are rejected if
-present. Items marked `<user-defined>` in the spec have no default.
+See `configs/example.yaml` (commented, runnable on the bundled test data) and spec §9. The key set is
+closed; the eight V1 fixed semantic constants (e.g. `task.target_mhc_class = I`) are not configuration
+keys and are rejected if present. Items marked `<user-defined>` in the spec have no default; the other
+keys default to the spec's values (`antigen_taxonomy: lu9_v1`, `epitope_lengths: [9]`,
+`cross_reactivity: strict_exclusion`, seeds `42`) and may be overridden. The resolved config records
+every effective value, defaults and fixed constants included.
 
 ## Resources
+
+The project pins IPD-IMGT/HLA **3.66.0**.
 
 ```
 resources/
 └── ipd_imgt_hla/
-    └── <release>/            # e.g. 3.55.0, exactly as in resources.ipd_imgt_hla_release
-        └── Allelelist.txt    # from that IPD-IMGT/HLA release (github.com/ANHIG/IMGTHLA)
+    ├── 3.66.0.source.json    # tracked: source repository, commit, URL and sha256 of each file
+    └── 3.66.0/               # not tracked (.gitignore): exactly as in resources.ipd_imgt_hla_release
+        └── Allelelist.txt
 ```
 
-The full release is not distributed with this repository (see `.gitignore`); place it yourself. The
-`# version: IPD-IMGT/HLA <release>` header of `Allelelist.txt` must name the configured release,
-otherwise validation stops: releases are never mixed. A small test subset lives in
-`tests/fixtures/mini/resources/`.
+The release files are not distributed with this repository; fetch them from the commit recorded in
+`3.66.0.source.json` and check the sha256:
+
+```bash
+mkdir -p resources/ipd_imgt_hla/3.66.0
+curl -L -o resources/ipd_imgt_hla/3.66.0/Allelelist.txt \
+  https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/Allelelist.txt
+sha256sum resources/ipd_imgt_hla/3.66.0/Allelelist.txt   # must match 3.66.0.source.json
+```
+
+The `# version: IPD-IMGT/HLA <release>` header of `Allelelist.txt` must name the configured release,
+otherwise validation stops: releases are never mixed. A test subset (4 alleles copied verbatim from
+3.66.0) lives in `tests/fixtures/mini/resources/`.
 
 ## Input manifests
 
@@ -90,4 +105,5 @@ The counts describe reading only; quality curation happens in Stage 1 and never 
 `row_count` = data rows in the file; `accepted_count` = rows the adapter kept as source records (in V1,
 every row of a well-formed file, so equal to `row_count`); `label_counts` = rows per raw label value.
 Every label value present must be declared in `label_semantics`. Unknown metadata is recorded as
-unknown (`null`), never invented.
+unknown (`null`), never invented. Each `asset_id` is a global identifier and must be unique across
+both manifests.

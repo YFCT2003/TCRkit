@@ -1,22 +1,25 @@
-# TCRkit V1 configuration example (spec §9). The key set is closed: an unknown key, or any
-# V1 fixed semantic constant (e.g. task.target_mhc_class), is a configuration error (exit 4).
-# Items marked <user-defined> have no default and must be chosen for your study; the values
-# below are illustrative only. Relative paths are resolved against this file's directory.
+# TCRkit V1 configuration example (spec §9), runnable on the bundled test data:
+#   tcrkit validate --config configs/example.yaml --resources tests/fixtures/mini/resources
+# or, with the full IPD-IMGT/HLA 3.66.0 release placed under ./resources (see README):
+#   tcrkit validate --config configs/example.yaml
 #
-# A self-contained runnable example is tests/fixtures/mini/config.yaml:
-#   tcrkit validate --config tests/fixtures/mini/config.yaml --resources tests/fixtures/mini/resources
+# The key set is closed: an unknown key, or any V1 fixed semantic constant (e.g.
+# task.target_mhc_class), is a configuration error (exit 4). Items marked <user-defined> have no
+# default and must be chosen for your study; values here are illustrative. Keys without that mark
+# default to the values shown and may be overridden; every effective value, defaults included, is
+# echoed in the resolved config. Relative paths are resolved against this file's directory.
 schema_version: '2'
 inputs:
-  corpus_manifest: ../example_data/self_model/manifest.json   # user corpus; write it yourself (README "Input manifests")
-  reference_manifest: ../example_data/PISTE/manifest.json     # reference model history (train/validation/test)
+  corpus_manifest: ../tests/fixtures/mini/corpus_manifest.json        # user corpus (role user_corpus)
+  reference_manifest: ../tests/fixtures/mini/reference_manifest.json  # reference model history (train/validation/test)
 resources:
-  ipd_imgt_hla_release: '3.55.0'    # quote it; must exist as resources/ipd_imgt_hla/3.55.0/
+  ipd_imgt_hla_release: '3.66.0'    # quoted; must exist as <resources>/ipd_imgt_hla/3.66.0/
   evidence_policy_version: 'v1'
-  antigen_taxonomy: lu9_v1          # the only V1 value
+  antigen_taxonomy: lu9_v1          # default; the only V1 value
 task:
-  epitope_lengths: [9]
+  epitope_lengths: [9]              # default [9]; distinct positive integers
   cdr3_length_range: [10, 20]       # <user-defined>: [min, max], or null = no length filter
-  cross_reactivity: strict_exclusion  # strict_exclusion | retain_and_flag
+  cross_reactivity: strict_exclusion  # default; strict_exclusion | retain_and_flag
 isolation:
   cdr3:
     min_allowed_distance: 2         # <user-defined>: Levenshtein; 1 = exact match only
@@ -25,8 +28,8 @@ isolation:
 split:
   target_ratios: {train: 0.8, internal_test: 0.1, external_test: 0.1}  # <user-defined>; a preference [P], not a hard constraint
   minimum_sizes:
-    min_positives_per_split: 50     # <user-defined>
+    min_positives_per_split: 1      # <user-defined>
     min_distinct_epitopes_per_split: null  # <user-defined>; null = no minimum
 random:
-  split_seed: 42
-  sampling_seed: 42
+  split_seed: 42                    # default 42
+  sampling_seed: 42                 # default 42

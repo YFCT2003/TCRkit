@@ -15,7 +15,7 @@ def run_validate(mini):
 
 def test_fixture_validates(mini):
     v = run_validate(mini)
-    assert v.ipd_dir == mini / "resources" / "ipd_imgt_hla" / "3.55.0"
+    assert v.ipd_dir == mini / "resources" / "ipd_imgt_hla" / "3.66.0"
     assert [a["asset_id"] for a in v.assets] == [
         "mini.corpus",
         "mini_ref.train",
@@ -191,17 +191,17 @@ def test_config_errors_come_first(mini):
 
 def test_ipd_release_not_present(mini):
     """§9: the configured IPD-IMGT/HLA release must be the one actually on disk."""
-    edit_yaml(mini / "config.yaml", lambda d: d["resources"].update(ipd_imgt_hla_release="3.56.0"))
-    with pytest.raises(InputError, match=r"3\.56\.0.*available: 3\.55\.0"):
+    edit_yaml(mini / "config.yaml", lambda d: d["resources"].update(ipd_imgt_hla_release="3.67.0"))
+    with pytest.raises(InputError, match=r"3\.67\.0.*available: 3\.66\.0"):
         run_validate(mini)
 
 
 def test_ipd_release_content_mismatch(mini):
     """§9: a directory named for one release holding another release's data is never used."""
-    allelelist = mini / "resources" / "ipd_imgt_hla" / "3.55.0" / "Allelelist.txt"
+    allelelist = mini / "resources" / "ipd_imgt_hla" / "3.66.0" / "Allelelist.txt"
     allelelist.write_text(
-        allelelist.read_text(encoding="utf-8").replace("IPD-IMGT/HLA 3.55.0", "IPD-IMGT/HLA 3.54.0"),
+        allelelist.read_text(encoding="utf-8").replace("IPD-IMGT/HLA 3.66.0", "IPD-IMGT/HLA 3.65.0"),
         encoding="utf-8",
     )
-    with pytest.raises(InputError, match=r"3\.54\.0"):
+    with pytest.raises(InputError, match=r"3\.65\.0"):
         run_validate(mini)

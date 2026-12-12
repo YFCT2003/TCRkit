@@ -3,7 +3,7 @@ inputs:
   corpus_manifest: corpus_manifest.json
   reference_manifest: reference_manifest.json
 resources:
-  ipd_imgt_hla_release: '3.55.0'
+  ipd_imgt_hla_release: '3.66.0'
   evidence_policy_version: 'mini-v1'
   antigen_taxonomy: lu9_v1
 task:

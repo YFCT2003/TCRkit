@@ -1,0 +1,16 @@
+{
+  "release": "3.66.0",
+  "provider": "IPD-IMGT/HLA",
+  "repository": "https://github.com/ANHIG/IMGTHLA",
+  "branch": "3660",
+  "commit": "b2055ea33ef464781b9e8ecab20b275b6704f878",
+  "retrieved": "2026-12-12",
+  "files": [
+    {
+      "path": "3.66.0/Allelelist.txt",
+      "url": "https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/Allelelist.txt",
+      "sha256": "1913c5f748e6d649017996686e135dc6ffedc53215d4da7efad8f9165f3d2f35",
+      "bytes": 970839
+    }
+  ]
+}
