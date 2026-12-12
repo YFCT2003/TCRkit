@@ -3,8 +3,8 @@
 Auditable TCR–HLA–Epitope benchmark dataset curation toolkit (V1, in development).
 
 ```bash
-conda activate Biopython
-pip install -e ".[dev]"
+mamba env create -f environment.yml   # creates env "TCRkit" and installs tcrkit (editable)
+mamba activate TCRkit
 pytest
 tcrkit validate --config tests/fixtures/mini/config.yaml --resources tests/fixtures/mini/resources
 ```

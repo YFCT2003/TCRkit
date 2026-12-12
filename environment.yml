@@ -1,0 +1,16 @@
+name: TCRkit
+channels:
+  - conda-forge
+dependencies:
+  - hypothesis
+  - pandas
+  - pip
+  - pyarrow
+  - pydantic>=2
+  - pytest
+  - python=3.12
+  - pyyaml
+  - rapidfuzz
+  - scipy
+  - pip:
+    - -e .[dev]
