@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 运行产物（Run Bundle 不入库；由 manifest.json 的 sha256 保证可追溯）
+runs/
+
+# 大体积输入数据（46 MB，本地只读；不入库）
+example_data/*/*.csv
+
+# PISTE 输入数据清单（本地使用）
+/example_data/PISTE/manifest.json
+
+# 钉定的完整 HLA 参考资源（按 release 本地放置；仓库只保留测试子集）
+resources/ipd_imgt_hla/*/
+!resources/ipd_imgt_hla/fixture/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 本地开发文档
+/docs/
+/CONTEXT.md
+
+# 本地 issue tracker（Ticket / spec / wayfinder map）
+/.scratch/
+
+# Claude Code 本地开发记录和设置
+/CLAUDE.md
+/.claude/settings.local.json
