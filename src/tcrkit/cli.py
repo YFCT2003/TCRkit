@@ -27,19 +27,19 @@ def _validate(args) -> int:
     except (ConfigError, InputError) as e:
         print(f"tcrkit validate: error: {e}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
-    by_role = {}
+    by_source = {}
     for a in v.assets:
-        by_role.setdefault(a["role"], []).append(a)
+        by_source.setdefault((a["role"], a["source"]), []).append(a)
     print("configuration and inputs valid")
-    print(f"  IPD-IMGT/HLA release: {v.ipd_release}")
-    print(f"  sources: {len(by_role)}, input files: {len(v.assets)}, records: {sum(a['row_count'] for a in v.assets)}")
-    for role, assets in by_role.items():
+    print(f"  IPD-IMGT/HLA release: {v.config.resources.ipd_imgt_hla_release} ({v.ipd_dir})")
+    print(f"  sources: {len(by_source)}, input files: {len(v.assets)}, records: {sum(a['row_count'] for a in v.assets)}")
+    for (role, source), assets in by_source.items():
         a = assets[0]
         status = f", coverage_status {a['coverage_status']}" if "coverage_status" in a else ""
-        print(f"  {role}: {a['source']} {a['dataset_version']} (parser_version {a['parser_version']}{status})")
+        print(f"  {role}: {source} {a['dataset_version']} (parser_version {a['parser_version']}{status})")
         for x in assets:
             split = f" [{x['split']}]" if x["split"] else ""
-            print(f"    {x['asset_id']}{split}: {x['row_count']} rows, {x['accepted_count']} accepted, labels {x['label_counts']}")
+            print(f"    {x['asset_id']}{split}: {x['row_count']} rows, {x['accepted_count']} source records, labels {x['label_counts']}")
     return 0
 
 

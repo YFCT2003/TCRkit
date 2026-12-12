@@ -3,7 +3,7 @@ import pytest
 
 from conftest import edit_json, edit_yaml
 from tcrkit.config import ConfigError
-from tcrkit.io import InputError
+from tcrkit.io import InputError, sha256_file
 from tcrkit.run import validate
 
 pytestmark = pytest.mark.unit
@@ -15,7 +15,7 @@ def run_validate(mini):
 
 def test_fixture_validates(mini):
     v = run_validate(mini)
-    assert v.ipd_release == "3.55.0"
+    assert v.ipd_dir == mini / "resources" / "ipd_imgt_hla" / "3.55.0"
     assert [a["asset_id"] for a in v.assets] == [
         "mini.corpus",
         "mini_ref.train",
@@ -31,7 +31,7 @@ def test_source_record_fields(mini):
     corpus, train = run_validate(mini).assets[:2]
     assert corpus["source"] == "mini_corpus"
     assert corpus["dataset_version"] == "2026-12-12"
-    assert corpus["acquired_on"] == "2026-12-12"
+    assert corpus["acquisition_date"] == "2026-12-12"
     assert corpus["source_url"] is None
     assert corpus["sha256"].startswith("1b64eb27")
     assert corpus["accepted_count"] == 5
@@ -39,12 +39,26 @@ def test_source_record_fields(mini):
     assert corpus["label_semantics"]["1"] == "experimental_positive"
     assert corpus["known_coverage_gaps"] == ["hand-written test fixture"]
 
-    # piste adapter supplies its own mapping; absent optional metadata stays absent, not invented
+    # piste adapter supplies its own mapping; undeclared metadata stays unknown (None), not
+    # invented -- in particular unknown coverage gaps are not reported as "no gaps" ([])
     assert train["column_mapping"]["cdr3b"] == "CDR3"
-    assert train["acquired_on"] is None
-    assert train["known_coverage_gaps"] == []
+    assert train["acquisition_date"] is None
+    assert train["known_coverage_gaps"] is None
     assert train["model_id"] == "mini_ref"
+    assert train["model_version"] is None
     assert train["split"] == "train"
+
+
+def test_declared_empty_coverage_gaps_kept_distinct_from_unknown(mini):
+    edit_json(mini / "reference_manifest.json", lambda m: m["reference_model"].update(known_coverage_gaps=[]))
+    assert run_validate(mini).assets[1]["known_coverage_gaps"] == []
+
+
+def test_checkpoint_is_not_manifest_metadata(mini):
+    """Spec §3.1 (Rev 1.1): TCRkit does not record model checkpoints or weights."""
+    edit_json(mini / "reference_manifest.json", lambda m: m["reference_model"].update(checkpoint="x.pt"))
+    with pytest.raises(InputError, match="checkpoint"):
+        run_validate(mini)
 
 
 @pytest.mark.parametrize("status", ["verified_complete", "declared_complete", "partial", "unavailable"])
@@ -64,6 +78,14 @@ def test_unknown_coverage_status_rejected(mini):
 @pytest.mark.parametrize("split", ["dev", "val", "Train", "", None])
 def test_reference_split_must_be_train_validation_test(mini, split):
     edit_json(mini / "reference_manifest.json", lambda m: m["inputs"][1].update(split=split))
+    with pytest.raises(InputError, match="split"):
+        run_validate(mini)
+
+
+@pytest.mark.parametrize("split", ["train", "test", None])
+def test_corpus_inputs_must_not_carry_split(mini, split):
+    """§3.1: split is a reference model's historical role; a user corpus has none."""
+    edit_json(mini / "corpus_manifest.json", lambda m: m["inputs"][0].update(split=split))
     with pytest.raises(InputError, match="split"):
         run_validate(mini)
 
@@ -89,10 +111,26 @@ def test_expected_counts_mismatch_names_file_and_difference(mini, counts, expect
         run_validate(mini)
 
 
-def test_undeclared_label_is_not_accepted(mini):
-    """A label with no declared meaning cannot be interpreted, so the row is not accepted."""
+def test_undeclared_label_is_an_input_error(mini):
+    """§3.1: a label value with no declared meaning makes the file uninterpretable; it is not
+    silently dropped (which would mix label mapping into row acceptance)."""
     edit_json(mini / "corpus_manifest.json", lambda m: m["corpus"]["label_semantics"].pop("0"))
-    with pytest.raises(InputError, match=r"corpus\.csv.*accepted_count: expected 5, found 4"):
+    with pytest.raises(InputError, match=r"corpus\.csv.*\['0'\].*no declared meaning"):
+        run_validate(mini)
+
+
+def test_rows_with_missing_fields_are_still_source_records(mini):
+    """Quality curation is Stage 1's job: a row with an empty HLA is still read and counted."""
+    corpus = run_validate(mini).assets[0]
+    assert corpus["row_count"] == corpus["accepted_count"] == 5  # fixture row 5 has no HLA
+
+
+def test_malformed_file_is_an_input_error(mini):
+    with open(mini / "ref_val.csv", "a", encoding="utf-8") as f:
+        f.write("A,B,C,1,D,9.0,EXTRA,FIELDS\n")
+    digest = sha256_file(mini / "ref_val.csv")
+    edit_json(mini / "reference_manifest.json", lambda m: m["inputs"][1].update(sha256=digest))
+    with pytest.raises(InputError, match=r"ref_val\.csv.*Expected 6 fields"):
         run_validate(mini)
 
 

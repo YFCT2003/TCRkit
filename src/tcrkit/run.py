@@ -11,16 +11,16 @@ from tcrkit.io import InputError, check_asset, check_ipd_release, load_manifest
 @dataclass(frozen=True)
 class Validation:
     config: Config
-    ipd_release: str
+    ipd_dir: Path       # resources/ipd_imgt_hla/<pinned release>/
     assets: list[dict]  # one source record per input file, corpus first
 
 
-def validate(config_path: Path, resources_root: Path = Path("resources")) -> Validation:
+def validate(config_path: Path, resources_root: Path) -> Validation:
     """Check config, then the pinned resources, then manifest structure, and only then
     the data files themselves (checksums and expected counts)."""
     config_path = Path(config_path)
     cfg = load_config(config_path)
-    check_ipd_release(resources_root, cfg.resources.ipd_imgt_hla_release)
+    ipd_dir = check_ipd_release(resources_root, cfg.resources.ipd_imgt_hla_release)
 
     base = config_path.parent
     manifests = []
@@ -36,4 +36,4 @@ def validate(config_path: Path, resources_root: Path = Path("resources")) -> Val
             seen.add(e.asset_id)
 
     assets = [check_asset(e, m.meta, path.parent) for path, m in manifests for e in m.inputs]
-    return Validation(cfg, cfg.resources.ipd_imgt_hla_release, assets)
+    return Validation(cfg, ipd_dir, assets)

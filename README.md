@@ -1,6 +1,7 @@
 # TCRkit
 
 Auditable TCR–HLA–Epitope benchmark dataset curation toolkit (V1, in development).
+Specification: `docs/TCRkit_V1_Development_Plan_Revised.md`; architecture: `docs/TCRkit_V1_Architecture.md`.
 
 ```bash
 mamba env create -f environment.yml   # creates env "TCRkit" and installs tcrkit (editable)
@@ -9,10 +10,82 @@ pytest
 tcrkit validate --config tests/fixtures/mini/config.yaml --resources tests/fixtures/mini/resources
 ```
 
-`tcrkit validate` checks the configuration (closed key set) and every input
-manifest (sha256, expected counts, split roles, pinned IPD-IMGT/HLA release)
-before any scientific processing. The pinned HLA release is looked up at
-`resources/ipd_imgt_hla/<release>/Allelelist.txt` under the current directory
-(override with `--resources`).
+## Command line
 
-Exit codes: `0` pass · `1` not implemented · `2` infeasible · `3` failed · `4` configuration/input error.
+```bash
+tcrkit validate --config CONFIG [--resources DIR]       # check config, pinned resources and input manifests only
+tcrkit build    --config CONFIG --out DIR               # Stages 1-4 (not implemented yet)
+tcrkit sample   --config CONFIG --reuse RUN --out DIR   # Stage 3 + audit on an existing run (not implemented yet)
+tcrkit audit    --run RUN                               # independent audit (not implemented yet)
+```
+
+- `--config`: YAML configuration; relative paths inside it are resolved against its directory.
+- `--resources`: directory holding the pinned reference resources (default `./resources`, relative to
+  the current directory).
+
+Exit codes: `0` pass · `1` subcommand not implemented yet (development placeholder) · `2` infeasible ·
+`3` failed · `4` configuration/input error (including command-line usage errors). Configuration and
+input errors stop before a run starts: no run status or certificate is produced.
+
+`tcrkit validate` checks, in order: the configuration (closed key set, spec §9); the pinned
+IPD-IMGT/HLA release; the structure of both input manifests; then each input file's sha256 and
+expected counts. It reports the number of sources, files and records, and each source's versions.
+
+## Configuration
+
+See `configs/example.yaml` (commented) and spec §9. The key set is closed; the eight V1 fixed
+semantic constants (e.g. `task.target_mhc_class = I`) are not configuration keys and are rejected if
+present. Items marked `<user-defined>` in the spec have no default.
+
+## Resources
+
+```
+resources/
+└── ipd_imgt_hla/
+    └── <release>/            # e.g. 3.55.0, exactly as in resources.ipd_imgt_hla_release
+        └── Allelelist.txt    # from that IPD-IMGT/HLA release (github.com/ANHIG/IMGTHLA)
+```
+
+The full release is not distributed with this repository (see `.gitignore`); place it yourself. The
+`# version: IPD-IMGT/HLA <release>` header of `Allelelist.txt` must name the configured release,
+otherwise validation stops: releases are never mixed. A small test subset lives in
+`tests/fixtures/mini/resources/`.
+
+## Input manifests
+
+Two JSON (or YAML) manifests in the structure of `example_data/PISTE/manifest.json`. Paths inside a
+manifest are relative to the manifest. Annotated example (comments are not valid JSON):
+
+```jsonc
+{
+  "schema_version": "3",
+  "reference_model": {                 // a user-corpus manifest has a "corpus" block instead
+    "model_id": "piste",               // reference_model only
+    "model_version": null,             // reference_model only; optional
+    "coverage_status": "declared_complete",  // reference_model only: verified_complete | declared_complete | partial | unavailable
+    "source": "PISTE",
+    "dataset_version": "2026-10-21",
+    "parser_version": "1",
+    "label_semantics": {"0": "historical_negative", "1": "historical_positive"},
+    "acquisition_date": null,          // optional; null = unknown
+    "source_url": null,                // optional; null = unknown
+    "known_coverage_gaps": null        // optional; null = unknown, [] = declared none
+  },
+  "inputs": [{
+    "asset_id": "piste.train", "namespace": "piste",
+    "role": "reference_model",         // "user_corpus" in a corpus manifest
+    "split": "train",                  // reference only: train | validation | test; not allowed for user_corpus
+    "adapter": "piste",                // piste (fixed columns) | generic_table (needs column_mapping)
+    "column_mapping": null,            // generic_table: {"cdr3b": col, "epitope": col, "label": col, "hla": col (optional)}
+    "path": "train_data.csv",
+    "sha256": "<64 hex>",
+    "expected_counts": {"row_count": 0, "accepted_count": 0, "label_counts": {"0": 0, "1": 0}}
+  }]
+}
+```
+
+The counts describe reading only; quality curation happens in Stage 1 and never removes source records.
+`row_count` = data rows in the file; `accepted_count` = rows the adapter kept as source records (in V1,
+every row of a well-formed file, so equal to `row_count`); `label_counts` = rows per raw label value.
+Every label value present must be declared in `label_semantics`. Unknown metadata is recorded as
+unknown (`null`), never invented.

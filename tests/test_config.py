@@ -1,4 +1,6 @@
 """Configuration schema: closed key set, fixed semantic constants, resolved echo (spec §9)."""
+from pathlib import Path
+
 import pytest
 import yaml
 
@@ -6,6 +8,10 @@ from conftest import edit_yaml
 from tcrkit.config import FIXED_CONSTANTS, ConfigError, load_config, resolved_config
 
 pytestmark = pytest.mark.unit
+
+
+def test_example_config_is_schema_valid():
+    load_config(Path(__file__).parents[1] / "configs" / "example.yaml")
 
 
 def test_fixture_config_loads(mini):

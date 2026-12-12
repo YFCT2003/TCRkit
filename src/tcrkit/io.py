@@ -7,23 +7,20 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from tcrkit.adapters import ADAPTERS
-from tcrkit.config import StrictModel, describe_errors
+from tcrkit.config import NonNegativeInt, StrictModel, describe_errors
 
 
 class InputError(Exception):
     """An input manifest, input file or pinned resource is invalid (CLI exit code 4)."""
 
 
-Count = Annotated[int, Field(ge=0)]
-
-
 class ExpectedCounts(StrictModel):
-    row_count: Count
-    accepted_count: Count
-    label_counts: dict[str, Count]
+    row_count: NonNegativeInt       # data rows in the file
+    accepted_count: NonNegativeInt  # rows the adapter turned into Source Records
+    label_counts: dict[str, NonNegativeInt]  # raw label value -> rows
 
 
 class InputEntry(StrictModel):
@@ -37,19 +34,30 @@ class InputEntry(StrictModel):
     expected_counts: ExpectedCounts
     column_mapping: dict[str, str] | None = None
 
+    @model_validator(mode="after")
+    def _split_matches_role(self):
+        # split is a reference model's historical role (spec §3.1); a user corpus has none
+        if self.role == "reference_model" and self.split is None:
+            raise ValueError("split is required for reference_model inputs (train/validation/test)")
+        if self.role == "user_corpus" and "split" in self.model_fields_set:
+            raise ValueError("split is a reference-model history role; user_corpus inputs must not carry it")
+        return self
+
 
 class SourceMeta(StrictModel):
     source: str
     dataset_version: str
     parser_version: str
     label_semantics: Annotated[dict[str, str], Field(min_length=1)]
-    acquired_on: str | None = None
+    # None = unknown, never invented; known_coverage_gaps [] = declared to have none
+    acquisition_date: str | None = None
     source_url: str | None = None
-    known_coverage_gaps: list[str] = []
+    known_coverage_gaps: list[str] | None = None
 
 
 class ReferenceModelMeta(SourceMeta):
     model_id: str
+    model_version: str | None = None
     coverage_status: Literal["verified_complete", "declared_complete", "partial", "unavailable"]
 
 
@@ -64,6 +72,9 @@ class Manifest(StrictModel):
         return self.corpus or self.reference_model
 
 
+_ROLE_OF_KIND = {"corpus": "user_corpus", "reference_model": "reference_model"}
+
+
 def load_manifest(path: Path, kind: Literal["corpus", "reference_model"]) -> Manifest:
     """Parse and check a manifest's structure; reads no data file."""
     try:
@@ -74,16 +85,14 @@ def load_manifest(path: Path, kind: Literal["corpus", "reference_model"]) -> Man
     except ValidationError as e:
         raise InputError(f"{path}: {describe_errors(e)}") from e
 
-    other = "reference_model" if kind == "corpus" else "corpus"
-    if getattr(m, kind) is None or getattr(m, other) is not None:
-        raise InputError(f"{path}: expected a '{kind}' manifest (one '{kind}' block, no '{other}' block)")
-    role = "user_corpus" if kind == "corpus" else "reference_model"
+    blocks = [k for k in _ROLE_OF_KIND if getattr(m, k) is not None]
+    if blocks != [kind]:
+        raise InputError(f"{path}: expected exactly one '{kind}' block, found {blocks or 'none'}")
+    role = _ROLE_OF_KIND[kind]
     for i, e in enumerate(m.inputs):
         where = f"{path}: inputs.{i} ({e.asset_id})"
         if e.role != role:
             raise InputError(f"{where}: role '{e.role}' not allowed in a {kind} manifest (expected '{role}')")
-        if kind == "reference_model" and e.split is None:
-            raise InputError(f"{where}: split is required for reference_model inputs (train/validation/test)")
         if e.adapter not in ADAPTERS:
             raise InputError(f"{where}: unknown adapter '{e.adapter}' (known: {', '.join(sorted(ADAPTERS))})")
     return m
@@ -98,7 +107,16 @@ def sha256_file(path: Path) -> str:
 
 
 def check_asset(entry: InputEntry, meta: SourceMeta, base_dir: Path) -> dict:
-    """Verify one input file against its manifest entry; return its source record."""
+    """Verify one input file against its manifest entry; return its source record.
+
+    Only reading and label mapping happen here; quality curation is Stage 1 and never
+    removes Source Records (spec §3.2).
+    - row_count: data rows read from the file.
+    - accepted_count: rows the adapter kept as Source Records. V1 adapters keep every
+      row of a well-formed file (a malformed file fails to read), so it equals row_count.
+    - label_counts: rows per raw label value. Every observed value must have a declared
+      meaning in label_semantics, otherwise the file cannot be interpreted (spec §3.1).
+    """
     file = base_dir / entry.path
     if not file.is_file():
         raise InputError(f"{file}: file not found (asset {entry.asset_id})")
@@ -110,18 +128,19 @@ def check_asset(entry: InputEntry, meta: SourceMeta, base_dir: Path) -> dict:
     except ValueError as e:
         raise InputError(f"{file}: {e}") from e
 
-    labels = table[mapping["label"]]
-    accepted = labels[labels.isin(list(meta.label_semantics))]  # label meaning must be declared
-    found = {
-        "row_count": len(table),
-        "accepted_count": len(accepted),
-        "label_counts": {k: int(n) for k, n in sorted(accepted.value_counts().items())},
-    }
+    label_counts = {k: int(n) for k, n in sorted(table[mapping["label"]].value_counts().items())}
+    found = {"row_count": len(table), "accepted_count": len(table), "label_counts": label_counts}
     expected = entry.expected_counts.model_dump()
     expected["label_counts"] = dict(sorted(expected["label_counts"].items()))
     diffs = [f"{k}: expected {expected[k]}, found {found[k]}" for k in found if found[k] != expected[k]]
     if diffs:
         raise InputError(f"{file}: expected_counts mismatch: {'; '.join(diffs)}")
+    undeclared = sorted(set(label_counts) - set(meta.label_semantics))
+    if undeclared:
+        raise InputError(
+            f"{file}: label value(s) {undeclared} in column '{mapping['label']}' have no declared "
+            f"meaning in label_semantics {sorted(meta.label_semantics)}"
+        )
 
     return {
         "asset_id": entry.asset_id,
