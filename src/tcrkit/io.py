@@ -153,7 +153,9 @@ def check_asset(entry: InputEntry, meta: SourceMeta, base_dir: Path) -> dict:
         "split": entry.split,
         "adapter": entry.adapter,
         "path": entry.path,
-        "file": str(file),  # where the asset was read from, so a later stage can re-read it
+        # Where the asset was read from, so Stage 1 can re-read it through its adapter;
+        # a string, because the source record is written to the run bundle as JSON.
+        "file": str(file),
         **meta.model_dump(),
         "sha256": digest,
         **found,

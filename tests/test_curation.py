@@ -99,15 +99,32 @@ def test_without_a_declared_convention_no_residue_is_added_or_removed(mini):
 def test_a_declared_convention_is_converted_deterministically_and_recorded(mini):
     """§4.2: a source that declares anchor-trimmed boundaries is converted by the versioned
     source adaptation, and the basis of the conversion is kept."""
+    undeclared = one(curated(mini).evidence, "ASSLWEKLAKNIQY")
+    assert (undeclared["cdr3_canon"], undeclared["cdr3_reason"]) == ("", "cdr3_boundary_unknown")
+
     edit_json(mini / "corpus_manifest.json",
               lambda m: m["corpus"].update(cdr3_boundary_convention="anchor_trimmed"))
     ev = curated(mini).evidence
-    r = one(ev, "CATSSTGTGGGETQY", "GILGFVFTL")
-    assert r["cdr3_canon"] == "CCATSSTGTGGGETQYF"
+    r = one(ev, "ASSLWEKLAKNIQY")
+    assert r["cdr3_canon"] == "CASSLWEKLAKNIQYF"
     assert r["cdr3_boundary_convention"] == "anchor_trimmed"
     assert "anchor_trimmed" in r["cdr3_conversion_basis"]
     # the declaration belongs to that source only; the reference source keeps its own
     assert one(ev, "CASSGTSYGYT")["cdr3_boundary_convention"] == "undeclared"
+
+
+def test_a_declaration_is_followed_but_a_disagreeing_row_is_locatable(mini):
+    """§4.2: the declaration is the basis of the conversion, so it is not second-guessed
+    from the residues. The one row where declaration and sequence could disagree - a
+    trimmed sequence that already reads C...F - says so in its recorded basis."""
+    edit_json(mini / "corpus_manifest.json",
+              lambda m: m["corpus"].update(cdr3_boundary_convention="anchor_trimmed"))
+    ev = curated(mini).evidence
+    trimmed = one(ev, "ASSLWEKLAKNIQY")
+    already = one(ev, "CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01")
+    assert "already read" not in trimmed["cdr3_conversion_basis"]
+    assert already["cdr3_canon"] == "CCASSIRSSYEQYFF"
+    assert "already read C...F" in already["cdr3_conversion_basis"]
 
 
 def test_both_incomplete_hla_spellings_resolve_to_the_same_allele(mini):
@@ -177,6 +194,22 @@ def test_final_positive_requires_a_unique_valid_two_field_class_i_allele(mini):
         r = one(ev, cdr3)
         assert r["final_positive_rejections"] == (reason,), cdr3
         assert not r["final_positive_eligible"]
+
+
+@pytest.mark.parametrize(
+    "cdr3, relation",
+    [
+        ("CASSLSGGNEQFF", "full"),     # HLA-A02:01 -> a confirmed two-field allele
+        ("CASSLRGNEQFF", "full"),      # a class II alpha/beta pair is one restriction
+        ("CASSQDLNTEAFF", "partial"),  # no HLA at all
+        ("CASSLQRGNEQFF", "partial"),  # an allele the pinned release does not have
+        ("CASSLNRGNEQFF", "partial"),  # non-human MHC
+    ],
+)
+def test_full_needs_a_confirmed_restriction_everything_else_is_partial(mini, cdr3, relation):
+    """§4.5: Full is a reliable (CDR3beta, HLA, Epitope) relation; an HLA that is missing
+    or not fully clear makes it Partial. An allele §4.4 just called invalid is never Full."""
+    assert one(curated(mini).evidence, cdr3)["pkb_relation"] == relation
 
 
 def test_high_resolution_hla_information_is_kept(mini):
@@ -267,6 +300,22 @@ def test_contradicting_experimental_evidence_is_isolated_without_a_vote(mini):
     assert not other_hla["conflict_isolated"] and other_hla["final_positive_eligible"]
 
 
+def test_an_experimental_negative_without_a_restriction_conflicts_with_every_hla(mini):
+    """§4.1.5: the conflict key is the canonical triplet, and the pair (CDR3beta, epitope)
+    when the negative carries no known restriction - it cannot be narrowed to one allele,
+    so it contradicts the positives under every HLA."""
+    edit_json(mini / "corpus_manifest.json", lambda m: m["inputs"][0]["column_mapping"].pop("hla"))
+    ev = curated(mini).evidence
+    corpus = ev[ev["adapter"] == "generic_table"]
+    contradicted = corpus[corpus["source_cdr3b"] == "CASSPDRGEQYF"]
+    assert len(contradicted) == 3 and contradicted["conflict_isolated"].all()
+    assert set(contradicted["source_mhc"]) == {"HLA-A*02:01", "HLA-B*07:02"}
+    # still reliable positives, so the relations still reach the PKB
+    assert set(contradicted.loc[contradicted["label_class"] == "positive", "pkb_relation"]) == {"partial"}
+    # and a pair no negative contradicts is untouched
+    assert not corpus.loc[corpus["source_cdr3b"] == "CASSLVVGNEQFF", "conflict_isolated"].any()
+
+
 def test_historical_artificial_negatives_are_not_experimental_negatives(mini):
     """§4.1.6: a reference model's artificial negative is not evidence of non-binding; it
     never enters the PKB and never isolates a positive."""
@@ -338,7 +387,7 @@ def test_retention_separates_source_records_evidence_and_unique_triplets(mini):
         cur.evidence["entity_id"] != "", "entity_id"
     ].nunique()
     assert r["unique_triplets"] < r["evidence_records"]
-    assert r["evidence_by_role"] == {"user_corpus": 25, "reference_model": 7}
+    assert r["evidence_by_role"] == {"user_corpus": 26, "reference_model": 7}
 
 
 def test_every_reason_code_emitted_has_a_documented_meaning(mini):
@@ -353,7 +402,7 @@ def test_every_reason_code_emitted_has_a_documented_meaning(mini):
 def test_every_rejection_reason_is_counted(mini):
     cur = curated(mini)
     counts = cur.retention["final_positive_rejections"]
-    assert counts["cdr3_boundary_unknown"] == 3
+    assert counts["cdr3_boundary_unknown"] == 4
     assert sum(counts.values()) == sum(len(r) for r in cur.evidence["final_positive_rejections"])
     assert cur.retention["final_positive_eligible"] + len(
         [r for r in cur.evidence["final_positive_rejections"] if r]

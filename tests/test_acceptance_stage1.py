@@ -7,6 +7,7 @@ Reproducibility, End-to-end) belong to Tickets 03-08.
 """
 import pytest
 
+from conftest import edit_json, edit_yaml
 from tcrkit.curation import curate
 from tcrkit.run import validate
 
@@ -23,7 +24,7 @@ def test_source_adapter(ev):
     ids and extra fields all survive."""
     corpus = ev[ev["adapter"] == "generic_table"]
     piste = ev[ev["adapter"] == "piste"]
-    assert len(corpus) == 25 and len(piste) == 7
+    assert len(corpus) == 26 and len(piste) == 7
     raw = piste[piste["source_cdr3b"] == "CAWGGVQGINEQYF"].iloc[0]
     assert raw["source_hla"] == "HLA-A02:01"             # raw value, not the completed one
     assert raw["cdr3_boundary_convention"] == "undeclared"
@@ -52,8 +53,6 @@ def test_cdr3_beta(mini, ev):
     """§11 CDR3beta: an anchor convention is converted when the source declares one and
     never guessed otherwise; internal stops and unresolved residues are excluded. The row's
     last clause - an excluded record still entering the exposure index - is Ticket 04's."""
-    from conftest import edit_json
-
     corpus = ev[ev["adapter"] == "generic_table"]
     unknown = corpus[corpus["source_cdr3b"] == "CATSSTGTGGGETQY"].iloc[0]
     assert (unknown["cdr3_canon"], unknown["cdr3_reason"]) == ("", "cdr3_boundary_unknown")
@@ -97,8 +96,6 @@ def test_hla(ev):
 def test_cross_reactivity(mini):
     """§11 Cross-reactivity: both policies change final eligibility by definition; a
     multi-target beta chain is no donor; one epitope under two HLA is not multi-target."""
-    from conftest import edit_yaml
-
     eligibility = {}
     for policy in ("strict_exclusion", "retain_and_flag"):
         edit_yaml(mini / "config.yaml", lambda d: d["task"].update(cross_reactivity=policy))

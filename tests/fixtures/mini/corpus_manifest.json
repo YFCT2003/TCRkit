@@ -24,11 +24,11 @@
         "chain": "chain", "tcr_species": "tcr_species",
         "upstream_record_id": "upstream_id", "publication": "publication"
       },
-      "sha256": "05e250f658d6cbc1bbf1539c9d0962e77b8bdc13b4ef8a434564bb19c26b2f51",
+      "sha256": "457047a07e7580f53cda2cdbc5ed48c7fa082d8a4f360bfd270ab2da78cd1dc3",
       "expected_counts": {
-        "row_count": 25,
-        "accepted_count": 25,
-        "label_counts": {"0": 2, "1": 23}
+        "row_count": 26,
+        "accepted_count": 26,
+        "label_counts": {"0": 2, "1": 24}
       }
     }
   ]

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from tcrkit import identity
-from tcrkit.adapters import ADAPTERS
+from tcrkit.adapters import ADAPTERS, generic_table
 from tcrkit.config import Config
 from tcrkit.io import InputError
 
@@ -50,9 +50,12 @@ REASONS: dict[str, str] = {
     "multi_target_donor_excluded": "known multi-target CDR3beta is never an AS donor",
 }
 
-# Source columns of the canonicalised fields; `source_<name>` keeps every other column.
-_MAPPED = ("cdr3b", "epitope", "hla", "label", "chain", "tcr_species", "upstream_record_id", "publication")
-_ORDER = ["cdr3_canon", "epitope_canon", "hla_canon", "evidence_id"]
+# The fields a manifest may map, as `source_<field>` columns; `source_<name>` keeps every
+# other column of the file. One source of truth: the adapter contract decides the set.
+_MAPPED_FIELDS = tuple(sorted(generic_table.FIELDS))
+# Canonical-identity lexicographic order, the deterministic traversal order of §9. The last
+# key is content-derived, so the order does not depend on the order of the input rows.
+_TRAVERSAL_ORDER = ["cdr3_canon", "epitope_canon", "hla_canon", "evidence_id"]
 
 
 @dataclass(frozen=True)
@@ -67,9 +70,9 @@ def curate(validation: "Validation") -> Curation:
     cfg = validation.config
     frames = [_read_asset(asset, alleles) for asset in validation.assets]
     evidence = pd.concat(frames, ignore_index=True).fillna("")
-    evidence = _relate_evidence(evidence)
-    evidence = _decide_eligibility(evidence, cfg)
-    evidence = evidence.sort_values(_ORDER, kind="stable").reset_index(drop=True)
+    _add_relations(evidence)
+    _add_eligibility(evidence, cfg)
+    evidence = evidence.sort_values(_TRAVERSAL_ORDER, kind="stable").reset_index(drop=True)
     return Curation(evidence, _retention(evidence))
 
 
@@ -84,8 +87,8 @@ def _map_unique(keys: list, fn):
 
 def _read_asset(asset: dict, alleles: frozenset[str]) -> pd.DataFrame:
     table, mapping = ADAPTERS[asset["adapter"]](Path(asset["file"]), asset["column_mapping"])
-    col = {field: table[mapping[field]] if field in mapping else "" for field in _MAPPED}
-    src = pd.DataFrame({f"source_{field}": col[field] for field in _MAPPED}, index=table.index)
+    col = {field: table[mapping[field]] if field in mapping else "" for field in _MAPPED_FIELDS}
+    src = pd.DataFrame({f"source_{field}": col[field] for field in _MAPPED_FIELDS}, index=table.index)
 
     mapped = set(mapping.values())
     extra = [c for c in table.columns if c not in mapped]
@@ -117,8 +120,12 @@ def _read_asset(asset: dict, alleles: frozenset[str]) -> pd.DataFrame:
         {
             "label_meaning": meaning,
             "label_class": meaning.map(LABEL_CLASSES),
-            "species_is_human": [
-                s == "" or s.strip().lower() in HUMAN for s in src["source_tcr_species"]
+            # Three-way, because "unknown" and "declared as X" must stay distinct (§3.1):
+            # the raw declaration stays in source_tcr_species and this flag is true only
+            # when the source positively declares a species other than human.
+            "species_declared_non_human": [
+                bool(s.strip()) and s.strip().lower() not in HUMAN
+                for s in src["source_tcr_species"]
             ],
             "cdr3_canon": [c.canon for c in cdr3],
             "cdr3_reason": [c.reason for c in cdr3],
@@ -132,6 +139,7 @@ def _read_asset(asset: dict, alleles: frozenset[str]) -> pd.DataFrame:
             "hla_two_field": [h.two_field for h in hla],
             "hla_reason": [h.reason for h in hla],
             "hla_completion_basis": [h.basis for h in hla],
+            "hla_confirmed": [h.confirmed for h in hla],
             "mhc_class": [h.mhc_class for h in hla],
         },
         index=table.index,
@@ -167,8 +175,8 @@ def _read_asset(asset: dict, alleles: frozenset[str]) -> pd.DataFrame:
 # --- evidence relations (§4.1, §4.7) ---------------------------------------------------
 
 
-def _relate_evidence(ev: pd.DataFrame) -> pd.DataFrame:
-    """Evidence clusters, possible duplicates, label conflicts and cross-reactivity.
+def _add_relations(ev: pd.DataFrame) -> None:
+    """Add evidence clusters, possible duplicates, label conflicts and cross-reactivity.
 
     Confidence scores are never compared across sources and no unified confidence score is
     derived (§4.1.2); nothing here merges fields of different records into one record
@@ -188,13 +196,26 @@ def _relate_evidence(ev: pd.DataFrame) -> pd.DataFrame:
         for (pub, ent), cluster in zip(pub_triplet, ev["evidence_cluster_id"])
     ]
 
-    # A reliable positive contradicted by an experimental negative for the same canonical
-    # triplet: isolate both, no majority vote (§4.1.5).
+    # A reliable positive contradicted by an experimental negative: isolate both records,
+    # no majority vote (§4.1.5). The conflict key is fixed here as a versioned policy, the
+    # way §4.7 requires of the multi-target key: the canonical triplet, plus the pair
+    # (CDR3beta, epitope) when the negative carries no known restriction - such a negative
+    # cannot be narrowed to one allele, so it contradicts every positive for that pair.
+    # A negative under a different known HLA is a different restriction and no conflict.
+    negative = ev["label_class"] == "experimental_negative"
+    pair = list(zip(ev["cdr3_canon"], ev["epitope_canon"]))
+    ev["_pair"] = [p if all(p) else None for p in pair]
     entity = ev["entity_id"].where(ev["entity_id"] != "")
-    conflicted = set(entity[ev["reliable_positive"]].dropna()) & set(
-        entity[ev["label_class"] == "experimental_negative"].dropna()
+    conflicting_triplets = set(entity[ev["reliable_positive"]].dropna()) & set(
+        entity[negative].dropna()
     )
-    ev["conflict_isolated"] = ev["entity_id"].isin(conflicted) & (ev["entity_id"] != "")
+    conflicting_pairs = set(
+        ev.loc[negative & ~ev["hla_confirmed"], "_pair"].dropna()
+    ) & set(ev.loc[ev["reliable_positive"], "_pair"].dropna())
+    ev["conflict_isolated"] = (
+        ev["entity_id"].isin(conflicting_triplets) & (ev["entity_id"] != "")
+    ) | (ev["_pair"].isin(conflicting_pairs) & ev["_pair"].notna())
+    del ev["_pair"]
 
     # Multi-target is keyed on canonical epitope identity: the same epitope under different
     # HLA is not a second target (§4.7).
@@ -210,7 +231,6 @@ def _relate_evidence(ev: pd.DataFrame) -> pd.DataFrame:
     # input channel for a source-declared confirmation, so the confirmed flag stays false.
     ev["possible_cross_reactivity"] = ev["multi_target"]
     ev["confirmed_cross_reactivity"] = False
-    return ev
 
 
 # --- eligibility (§4.2, §4.3, §4.4, §4.6, §4.7) -----------------------------------------
@@ -221,7 +241,10 @@ def _reasons(row, cfg: Config, donor: bool) -> tuple[str, ...]:
     out = []
     if row.label_class != "positive":
         out.append("label_not_reliable_positive")
-    if not row.species_is_human:
+    if row.species_declared_non_human:
+        # §4.2 [L]: the canonical junction convention is defined for human TRB and must not
+        # be carried over to another species, so a record that declares one is out of the
+        # strict task. It stays a reliable positive and keeps its PKB relation.
         out.append("species_not_human")
     if row.cdr3_reason:
         out.append(row.cdr3_reason)
@@ -249,7 +272,7 @@ def _reasons(row, cfg: Config, donor: bool) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _decide_eligibility(ev: pd.DataFrame, cfg: Config) -> pd.DataFrame:
+def _add_eligibility(ev: pd.DataFrame, cfg: Config) -> None:
     """Final Positive and AS Donor eligibility, decided and recorded separately (§4.6).
 
     Task length limits are not statements about biological legality: a record outside
@@ -271,16 +294,15 @@ def _decide_eligibility(ev: pd.DataFrame, cfg: Config) -> pd.DataFrame:
 
     # Positive Knowledge Base membership is global: neither the cross-reactivity policy nor
     # conflict isolation removes a reliable positive from it (§4.5, §4.1.5, §4.7).
+    # Full needs a restriction the pinned release confirms; "HLA 缺失或不完全明确" - missing,
+    # ambiguous, below two fields, a group designation or absent from the release - is
+    # Partial, never Full (§4.5).
     ev["pkb_relation"] = [
-        ""
-        if not (rel and cdr3 and epi)
-        else "full" if hla and reason != "hla_ambiguous_multiple" else "partial"
-        for rel, cdr3, epi, hla, reason in zip(
-            ev["reliable_positive"], ev["cdr3_canon"], ev["epitope_canon"],
-            ev["hla_canon"], ev["hla_reason"],
+        "" if not (rel and cdr3 and epi) else "full" if confirmed else "partial"
+        for rel, cdr3, epi, confirmed in zip(
+            ev["reliable_positive"], ev["cdr3_canon"], ev["epitope_canon"], ev["hla_confirmed"]
         )
     ]
-    return ev
 
 
 # --- data_retention (§8.2) -------------------------------------------------------------

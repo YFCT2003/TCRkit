@@ -87,6 +87,11 @@ class Hla:
     mhc_class: str   # 'I' | 'II' | '' (unknown)
     reason: str      # '' when two_field is set
     basis: str       # spelling repairs applied; '' when the source spelling was already canonical
+    # One unambiguous restriction, confirmed allele by allele against the pinned release.
+    # False whenever the restriction is missing, ambiguous, below two fields, a group
+    # designation or absent from the release - the "HLA 缺失或不完全明确" of §4.5, which makes
+    # a positive relation Partial rather than Full.
+    confirmed: bool = False
 
 
 def canon_cdr3(raw: str, convention: str = UNDECLARED, chain: str = "") -> Cdr3:
@@ -107,10 +112,15 @@ def canon_cdr3(raw: str, convention: str = UNDECLARED, chain: str = "") -> Cdr3:
     if set(seq) - STANDARD_AA:
         return Cdr3("", "cdr3_unresolved_residue", convention, "")
 
+    anchor_inclusive = seq.startswith("C") and seq.endswith("F")
     if convention == ANCHOR_TRIMMED:
+        # The declaration is the basis, so it is followed rather than second-guessed from
+        # the residues (ruling 7 cuts both ways). A trimmed sequence that already reads
+        # C...F is the one case where declaration and sequence could disagree, so the basis
+        # says so and an auditor can find every such row.
+        note = " (the source sequence already read C...F)" if anchor_inclusive else ""
         return Cdr3(f"C{seq}F", "", convention,
-                    "anchor residues restored: source declares anchor_trimmed")
-    anchor_inclusive = seq.startswith("C") and seq.endswith("F") and len(seq) >= 2
+                    f"anchor residues restored: source declares anchor_trimmed{note}")
     if convention == ANCHOR_INCLUSIVE and not anchor_inclusive:
         return Cdr3("", "cdr3_boundary_declared_mismatch", convention, "")
     if not anchor_inclusive:
@@ -170,19 +180,24 @@ def _canon_one_hla(raw: str, alleles: frozenset[str]) -> Hla:
 
     locus, fields, suffix = m["locus"], m["fields"].split(":"), m["suffix"] or ""
     mhc_class = "I" if locus in CLASS_I_LOCI else "II" if locus in CLASS_II_LOCI else ""
+    # Existence is checked at every locus, not only the ones the task targets: it decides
+    # whether the restriction is known (§4.5 Full) and is independent of eligibility (§4.4).
+    two_field = f"{locus}*{fields[0]}:{fields[1]}" if len(fields) >= 2 else ""
+    confirmed = not suffix and two_field in alleles
+
     if suffix in _GROUP_SUFFIX:
         reason = "hla_group_designation"
     elif suffix in _EXPRESSION_SUFFIX:
         reason = "hla_abnormal_expression"
+    elif not two_field:
+        reason = "hla_low_resolution"
+    elif not confirmed:
+        reason = "hla_allele_not_in_release"
     elif locus not in FINAL_POSITIVE_LOCI:
         reason = "hla_class_ii" if mhc_class == "II" else "hla_locus_unsupported"
-    elif len(fields) < 2:
-        reason = "hla_low_resolution"
-    elif f"{locus}*{fields[0]}:{fields[1]}" not in alleles:
-        reason = "hla_allele_not_in_release"
     else:
-        return Hla(value, f"HLA-{locus}*{fields[0]}:{fields[1]}", mhc_class, "", basis)
-    return Hla(value, "", mhc_class, reason, basis)
+        return Hla(value, f"HLA-{two_field}", mhc_class, "", basis, True)
+    return Hla(value, "", mhc_class, reason, basis, confirmed)
 
 
 def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:
@@ -205,9 +220,10 @@ def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:
     basis = "; ".join(dict.fromkeys(h.basis for h in resolved if h.basis))
     classes = {h.mhc_class for h in resolved}
     if classes == {"II"}:
-        # An alpha/beta pair is reliable evidence of class II even though V1 defines no
-        # strict class II eligibility rules (§4.4).
-        return Hla(canon, "", "II", "hla_class_ii_pair", basis)
+        # An alpha/beta pair is one restriction and reliable evidence of class II, even
+        # though V1 defines no strict class II eligibility rules (§4.4). Several class I
+        # alleles instead are alternatives, i.e. an ambiguity, and never a known restriction.
+        return Hla(canon, "", "II", "hla_class_ii_pair", basis, all(h.confirmed for h in resolved))
     return Hla(canon, "", "", "hla_ambiguous_multiple", basis)
 
 

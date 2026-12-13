@@ -16,7 +16,11 @@ from tcrkit.identity import (
 
 pytestmark = pytest.mark.unit
 
-ALLELES = frozenset({"A*02:01", "A*03:01", "B*07:02", "B*58:01", "C*07:02", "A*24:02"})
+ALLELES = frozenset({
+    "A*02:01", "A*03:01", "B*07:02", "B*58:01", "C*07:02", "A*24:02",
+    # existence is checked at every locus, not only the ones the task targets
+    "E*01:01", "DRA*01:01", "DRB1*11:01", "DQA1*01:02", "DQB1*06:02",
+})
 
 
 # --- CDR3beta (§4.2) -------------------------------------------------------------------
@@ -166,6 +170,7 @@ def test_syntactically_valid_allele_absent_from_the_release_is_invalid():
         ("DQA1*01:02/DQB1*06:02", "hla_class_ii_pair", "II"),
         ("DRA*01:01/DRB1*11:01", "hla_class_ii_pair", "II"),
         ("HLA-A*02:01/HLA-B*07:02", "hla_ambiguous_multiple", ""),
+        ("DQB1*99:99", "hla_allele_not_in_release", "II"),
     ],
 )
 def test_restrictions_without_final_positive_eligibility(raw, reason, mhc_class):
@@ -175,6 +180,28 @@ def test_restrictions_without_final_positive_eligibility(raw, reason, mhc_class)
 
 def test_class_ii_pair_keeps_an_identity_for_matching():
     assert canon_hla("DQA1*01:02/DQB1*06:02", ALLELES).canon == "HLA-DQA1*01:02/HLA-DQB1*06:02"
+
+
+@pytest.mark.parametrize(
+    "raw, confirmed",
+    [
+        ("HLA-A*02:01", True),            # a unique, valid, two-field restriction
+        ("HLA-A*02:01:01:01", True),      # the same restriction at higher resolution
+        ("DRB1*11:01", True),             # known restriction, outside the loci of the task
+        ("DQA1*01:02/DQB1*06:02", True),  # one alpha/beta pair is one restriction
+        ("", False),
+        ("HLA-A*02", False),              # not fully specified
+        ("HLA-A*02:01P", False),          # a group, not an allele
+        ("HLA-A*24:02:01:02L", False),    # not normally expressed
+        ("HLA-A*02:999", False),          # not in the release
+        ("HLA-A*02:01/HLA-B*07:02", False),  # alternatives, i.e. an ambiguity
+        ("H-2-Db", False),
+    ],
+)
+def test_confirmed_marks_a_restriction_the_release_knows(raw, confirmed):
+    """Section 4.5: Full needs a known restriction; missing, ambiguous or not fully
+    specified makes the positive relation Partial instead."""
+    assert canon_hla(raw, ALLELES).confirmed is confirmed
 
 
 # --- Pinned release and identifiers (§3.2, §9) ------------------------------------------

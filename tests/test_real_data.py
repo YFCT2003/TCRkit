@@ -46,7 +46,7 @@ def _asset(path, role, adapter, **extra):
 
 
 @pytest.fixture(scope="module")
-def real_curation(tmp_path_factory):
+def real_stage1(tmp_path_factory):
     """Stage 1 over `example_data/self_model` (user corpus) and `example_data/PISTE`
     (reference model history), with manifests written next to the data they describe."""
     for path in REAL_DATA:
@@ -93,44 +93,53 @@ def real_curation(tmp_path_factory):
         f"reference_manifest: {tmp / 'reference_manifest.json'}",
     )
     (tmp / "config.yaml").write_text(config, encoding="utf-8")
-    return curate(validate(tmp / "config.yaml", RESOURCES))
+    validation = validate(tmp / "config.yaml", RESOURCES)
+    return validation, curate(validation)
 
 
-def test_real_corpora_normalise_and_every_branch_is_counted(real_curation, tmp_path_factory):
+@pytest.fixture(scope="module")
+def real_evidence(real_stage1):
+    return real_stage1[1].evidence
+
+
+def test_real_corpora_normalise_and_every_branch_is_counted(real_stage1, tmp_path_factory):
     """Ruling 3: the actual count of each normalisation branch and rejection reason, written
     out as the compatibility evidence for this ticket."""
+    validation, curation = real_stage1
     report = {
-        "retention": real_curation.retention,
-        "cdr3_reason": _counts(real_curation.evidence["cdr3_reason"]),
-        "epitope_reason": _counts(real_curation.evidence["epitope_reason"]),
-        "hla_reason": _counts(real_curation.evidence["hla_reason"]),
-        "hla_completion_basis": _counts(real_curation.evidence["hla_completion_basis"]),
-        "mhc_class": _counts(real_curation.evidence["mhc_class"]),
+        "retention": curation.retention,
+        "cdr3_reason": _counts(curation.evidence["cdr3_reason"]),
+        "epitope_reason": _counts(curation.evidence["epitope_reason"]),
+        "hla_reason": _counts(curation.evidence["hla_reason"]),
+        "hla_completion_basis": _counts(curation.evidence["hla_completion_basis"]),
+        "mhc_class": _counts(curation.evidence["mhc_class"]),
+        "pkb_relation": _counts(curation.evidence["pkb_relation"]),
     }
     out = tmp_path_factory.getbasetemp() / "stage1_real_data.json"
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"\nStage 1 on example_data -> {out}\n{json.dumps(report, indent=2)}")
-    assert report["retention"]["source_records"] == 469210
+    expected = sum(a["row_count"] for a in validation.assets)
+    assert report["retention"]["source_records"] == report["retention"]["evidence_records"] == expected
 
 
 def _counts(column):
     return {str(k): int(n) for k, n in column.value_counts().items()}
 
 
-def test_real_cdr3_without_the_terminal_f_is_never_repaired(real_curation):
+def test_real_cdr3_without_the_terminal_f_is_never_repaired(real_evidence):
     """§4.2 and ruling 7: both corpora hold sequences that do not end in F and declare no
     convention; none of them is repaired and all of them are kept."""
-    ev = real_curation.evidence
+    ev = real_evidence
     unknown = ev[ev["cdr3_reason"] == "cdr3_boundary_unknown"]
     assert len(unknown) > 0
     assert (unknown["cdr3_canon"] == "").all()
     assert set(unknown["source"]) == {"PISTE", "self_model"}
 
 
-def test_real_hla_spellings_are_both_completed(real_curation):
+def test_real_hla_spellings_are_both_completed(real_evidence):
     """§4.4: PISTE writes `HLA-A02:01` and self_model writes `A*02:01`; both reach the same
     two-field allele after the deterministic completion."""
-    ev = real_curation.evidence
+    ev = real_evidence
     piste = ev[(ev["source"] == "PISTE") & (ev["source_hla"] == "HLA-A02:01")]
     self_model = ev[(ev["source"] == "self_model") & (ev["source_hla"] == "A*02:01")]
     assert len(piste) > 0 and len(self_model) > 0
@@ -139,10 +148,10 @@ def test_real_hla_spellings_are_both_completed(real_curation):
     assert set(piste["hla_two_field"]) == set(self_model["hla_two_field"]) == {"HLA-A*02:01"}
 
 
-def test_real_mhc_ii_pairs_and_non_human_alleles_are_classified_not_dropped(real_curation):
+def test_real_mhc_ii_pairs_and_non_human_alleles_are_classified_not_dropped(real_evidence):
     """§4.4: `DQA1*01:02/DQB1*06:02` is class II evidence and `H-2-Db` is non-human MHC;
     both keep every source field and neither becomes a final positive."""
-    ev = real_curation.evidence
+    ev = real_evidence
     pair = ev[ev["source_hla"] == "DQA1*01:02/DQB1*06:02"]
     mouse = ev[ev["source_hla"] == "H-2-Db"]
     assert len(pair) > 0 and len(mouse) > 0
@@ -152,10 +161,10 @@ def test_real_mhc_ii_pairs_and_non_human_alleles_are_classified_not_dropped(real
     assert (pair["source_cdr3a"] != "").any()  # original fields are still there
 
 
-def test_real_task_filters_do_not_remove_donor_or_pkb_evidence(real_curation):
+def test_real_task_filters_do_not_remove_donor_or_pkb_evidence(real_evidence):
     """§4.2, §4.3: epitopes of other lengths and CDR3beta outside the task range are still
     donor candidates and PKB relations."""
-    ev = real_curation.evidence
+    ev = real_evidence
     others = ev[[r == ("epitope_length_out_of_task",) for r in ev["final_positive_rejections"]]]
     assert len(others) > 0
     assert others["as_donor_eligible"].all()
