@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -325,6 +326,12 @@ def entity_id(cdr3_canon: str, epitope_canon: str, hla_canon: str) -> str:
     """Identity of a Canonical Entity: a function of the canonical triplet alone, so it is
     stable across runs and input orderings and never a CSV row number (§3.2)."""
     return _digest("entity", cdr3_canon, epitope_canon, hla_canon)
+
+
+def atomic_group_id(sequences: Iterable[str]) -> str:
+    """Identity of an Atomic Group: a function of its member sequences alone, so the same
+    component gets the same id across runs and input orderings (§3.2, §5.3)."""
+    return _digest("atomic_group", *sorted(set(sequences)))
 
 
 def evidence_id(asset_id: str, source_values: tuple[str, ...], occurrence: int) -> str:

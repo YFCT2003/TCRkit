@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2",
     "PyYAML",
     "rapidfuzz",
+    "scipy",
 ]
 
 [project.optional-dependencies]
