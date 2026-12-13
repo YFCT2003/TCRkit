@@ -201,3 +201,34 @@ def test_real_neighbor_index_cost_is_measured_and_recorded(real_stage1, tmp_path
     out = tmp_path_factory.getbasetemp() / "neighbor_index_real_data.json"
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"\nNeighbour index on example_data -> {out}\n{json.dumps(report, indent=2)}")
+
+
+def test_real_reference_exposure_states_and_coverage_are_counted(real_stage1, tmp_path_factory):
+    """Ticket 04, §4.8, §8.2: the actual four-state distribution and coverage status on the
+    real PISTE reference corpus, which writes CDR3beta that do not end in F and HLA as
+    `HLA-A02:01`. PISTE declares `declared_complete`, so it must never be treated as
+    `verified_complete` in a strict Reference-Unseen guarantee (ruling 3)."""
+    _, curation = real_stage1
+    report = {
+        "coverage": curation.coverage.to_dict("records"),
+        "exposure_report": curation.exposure_report,
+        "states_by_dimension": {
+            dimension: {state: int(n) for state, n in sorted(group["state"].value_counts().items())}
+            for dimension, group in curation.exposure.groupby("dimension")
+        },
+    }
+    out = tmp_path_factory.getbasetemp() / "exposure_real_data.json"
+    out.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"\nExposure on example_data -> {out}\n{json.dumps(report['states_by_dimension'], indent=2)}")
+
+    piste = curation.exposure_report["models"]["PISTE"]
+    assert piste["declared_coverage_status"] == "declared_complete"
+    assert piste["coverage_status"] != "verified_complete"
+    assert curation.exposure_report["verified_complete_models"] == []
+    # the unverifiable records are real and reported with a locatable reason, per split
+    assert piste["development_exposure"]["unverifiable_records"] > 0
+    assert set(piste["by_split"]) == {"train", "validation", "test"}
+    for split in piste["by_split"].values():
+        assert sum(split["dimensions"]["cdr3"].values()) == split["records"]
+        if split["unverifiable_records"]:
+            assert split["unverifiable_reasons"]

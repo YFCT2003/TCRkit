@@ -22,7 +22,7 @@ def test_fixture_validates(mini):
         "mini_ref.validation",
         "mini_ref.test",
     ]
-    assert sum(a["row_count"] for a in v.assets) == 33
+    assert sum(a["row_count"] for a in v.assets) == 38
 
 
 def test_source_record_fields(mini):
@@ -101,9 +101,9 @@ def test_sha256_mismatch_names_file(mini):
 @pytest.mark.parametrize(
     "counts, expected",
     [
-        ({"row_count": 4}, r"row_count: expected 4, found 3"),
-        ({"accepted_count": 2}, r"accepted_count: expected 2, found 3"),
-        ({"label_counts": {"0": 2, "1": 1}}, r"label_counts: expected \{'0': 2, '1': 1\}, found \{'0': 1, '1': 2\}"),
+        ({"row_count": 4}, r"row_count: expected 4, found 7"),
+        ({"accepted_count": 2}, r"accepted_count: expected 2, found 7"),
+        ({"label_counts": {"0": 2, "1": 1}}, r"label_counts: expected \{'0': 2, '1': 1\}, found \{'0': 2, '1': 5\}"),
     ],
 )
 def test_expected_counts_mismatch_names_file_and_difference(mini, counts, expected):

@@ -387,7 +387,7 @@ def test_retention_separates_source_records_evidence_and_unique_triplets(mini):
         cur.evidence["entity_id"] != "", "entity_id"
     ].nunique()
     assert r["unique_triplets"] < r["evidence_records"]
-    assert r["evidence_by_role"] == {"user_corpus": 26, "reference_model": 7}
+    assert r["evidence_by_role"] == {"user_corpus": 26, "reference_model": 12}
 
 
 def test_every_reason_code_emitted_has_a_documented_meaning(mini):
@@ -402,7 +402,7 @@ def test_every_reason_code_emitted_has_a_documented_meaning(mini):
 def test_every_rejection_reason_is_counted(mini):
     cur = curated(mini)
     counts = cur.retention["final_positive_rejections"]
-    assert counts["cdr3_boundary_unknown"] == 4
+    assert counts["cdr3_boundary_unknown"] == 5
     assert sum(counts.values()) == sum(len(r) for r in cur.evidence["final_positive_rejections"])
     assert cur.retention["final_positive_eligible"] + len(
         [r for r in cur.evidence["final_positive_rejections"] if r]

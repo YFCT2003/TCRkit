@@ -24,7 +24,7 @@ def test_source_adapter(ev):
     ids and extra fields all survive."""
     corpus = ev[ev["adapter"] == "generic_table"]
     piste = ev[ev["adapter"] == "piste"]
-    assert len(corpus) == 26 and len(piste) == 7
+    assert len(corpus) == 26 and len(piste) == 12
     raw = piste[piste["source_cdr3b"] == "CAWGGVQGINEQYF"].iloc[0]
     assert raw["source_hla"] == "HLA-A02:01"             # raw value, not the completed one
     assert raw["cdr3_boundary_convention"] == "undeclared"

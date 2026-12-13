@@ -22,7 +22,9 @@ import pandas as pd
 from tcrkit import identity
 from tcrkit.adapters import ADAPTERS, generic_table
 from tcrkit.config import Config
+from tcrkit.exposure import coverage_table, exposure_index, exposure_report
 from tcrkit.io import InputError
+from tcrkit.pkb import Pkb, build_pkb
 
 if TYPE_CHECKING:  # Validation lives in run.py, which orchestrates this module
     from tcrkit.run import Validation
@@ -60,8 +62,12 @@ _TRAVERSAL_ORDER = ["cdr3_canon", "epitope_canon", "hla_canon", "evidence_id"]
 
 @dataclass(frozen=True)
 class Curation:
-    evidence: pd.DataFrame  # one Evidence Record per row; see the module docstring
-    retention: dict         # §8.2 data_retention counts
+    evidence: pd.DataFrame   # one Evidence Record per row; see the module docstring
+    retention: dict          # §8.2 data_retention counts
+    pkb: Pkb                 # §4.5 global positive knowledge base
+    exposure: pd.DataFrame   # §4.8 reference history exposure, one row per record+dimension
+    coverage: pd.DataFrame   # §4.8 coverage status and unverifiable counts, per source
+    exposure_report: dict    # §8.2 exposure_report content (assembled into report.json by 07)
 
 
 def curate(validation: "Validation") -> Curation:
@@ -73,7 +79,22 @@ def curate(validation: "Validation") -> Curation:
     _add_relations(evidence)
     _add_eligibility(evidence, cfg)
     evidence = evidence.sort_values(_TRAVERSAL_ORDER, kind="stable").reset_index(drop=True)
-    return Curation(evidence, _retention(evidence))
+
+    exposure = exposure_index(evidence, cfg)
+    reference_meta = {
+        a["asset_id"]: {"model": a["namespace"], "coverage_status": a["coverage_status"],
+                        "dataset_version": a["dataset_version"]}
+        for a in validation.assets if a["role"] == "reference_model"
+    }
+    coverage = coverage_table(exposure, evidence, reference_meta)
+    return Curation(
+        evidence=evidence,
+        retention=_retention(evidence),
+        pkb=build_pkb(evidence),
+        exposure=exposure,
+        coverage=coverage,
+        exposure_report=exposure_report(exposure, coverage, evidence),
+    )
 
 
 # --- reading and canonicalisation ------------------------------------------------------
