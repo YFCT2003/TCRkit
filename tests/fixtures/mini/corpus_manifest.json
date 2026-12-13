@@ -19,12 +19,16 @@
       "role": "user_corpus",
       "adapter": "generic_table",
       "path": "corpus.csv",
-      "column_mapping": {"cdr3b": "cdr3_beta", "epitope": "peptide", "hla": "mhc", "label": "label"},
-      "sha256": "1b64eb27a199fc0819e0fb9f23d4a6a41a2c1d38f0bab5653da553de78636ac3",
+      "column_mapping": {
+        "cdr3b": "cdr3_beta", "epitope": "peptide", "hla": "mhc", "label": "label",
+        "chain": "chain", "tcr_species": "tcr_species",
+        "upstream_record_id": "upstream_id", "publication": "publication"
+      },
+      "sha256": "05e250f658d6cbc1bbf1539c9d0962e77b8bdc13b4ef8a434564bb19c26b2f51",
       "expected_counts": {
-        "row_count": 5,
-        "accepted_count": 5,
-        "label_counts": {"0": 1, "1": 4}
+        "row_count": 25,
+        "accepted_count": 25,
+        "label_counts": {"0": 2, "1": 23}
       }
     }
   ]

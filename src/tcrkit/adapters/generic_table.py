@@ -5,7 +5,15 @@ from pathlib import Path
 
 import pandas as pd
 
-FIELDS = {"cdr3b", "epitope", "hla", "label"}
+FIELDS = {
+    "cdr3b", "epitope", "hla", "label",
+    # Optional source declarations. Stage 1 interprets them; it never infers them from the
+    # sequences themselves (spec §4.1, §4.2).
+    "chain",              # chain the CDR3 column holds, e.g. TRB
+    "tcr_species",        # species of the receptor; the canonical junction convention is human TRB
+    "upstream_record_id", # id of the upstream record this row was imported from (§4.1 Evidence Cluster)
+    "publication",        # publication the evidence comes from (§4.1 possible_evidence_duplicate)
+}
 REQUIRED = {"cdr3b", "epitope", "label"}  # reference data may lack HLA (spec §4.8)
 
 

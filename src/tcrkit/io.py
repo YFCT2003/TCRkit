@@ -49,6 +49,9 @@ class SourceMeta(StrictModel):
     dataset_version: str
     parser_version: str
     label_semantics: Annotated[dict[str, str], Field(min_length=1)]
+    # What the source declares about its own CDR3beta boundaries (spec §4.2). Absent means
+    # the source declares nothing, and Stage 1 then never adds or removes anchor residues.
+    cdr3_boundary_convention: Literal["anchor_inclusive", "anchor_trimmed"] | None = None
     # None = unknown, never invented; known_coverage_gaps [] = declared to have none
     acquisition_date: str | None = None
     source_url: str | None = None
@@ -150,6 +153,7 @@ def check_asset(entry: InputEntry, meta: SourceMeta, base_dir: Path) -> dict:
         "split": entry.split,
         "adapter": entry.adapter,
         "path": entry.path,
+        "file": str(file),  # where the asset was read from, so a later stage can re-read it
         **meta.model_dump(),
         "sha256": digest,
         **found,

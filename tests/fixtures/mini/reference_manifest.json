@@ -39,7 +39,7 @@
       "adapter": "piste",
       "split": "test",
       "path": "ref_test.csv",
-      "sha256": "8397d0ceb8e896606993861b7450de576f41f78793862c5858d1836b4e1bff72",
+      "sha256": "cf194e03b42031859d477abd19af1cadaa5d8e71460f268a81bf078fe50d55e3",
       "expected_counts": {"row_count": 2, "accepted_count": 2, "label_counts": {"0": 1, "1": 1}}
     }
   ]

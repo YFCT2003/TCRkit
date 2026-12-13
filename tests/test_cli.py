@@ -25,7 +25,7 @@ def test_validate_ok_reports_sources_records_versions(mini, capsys):
     assert run("validate", "--config", str(mini / "config.yaml"), "--resources", str(mini / "resources")) == 0
     out = capsys.readouterr().out
     assert "IPD-IMGT/HLA release: 3.66.0" in out
-    assert "sources: 2, input files: 4, records: 12" in out
+    assert "sources: 2, input files: 4, records: 32" in out
     assert "parser_version 1" in out
     assert "coverage_status declared_complete" in out
 

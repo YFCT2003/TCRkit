@@ -4,9 +4,12 @@
 # origin: https://github.com/ANHIG/IMGTHLA/Allelelist.txt
 # repository: https://raw.githubusercontent.com/ANHIG/IMGTHLA/Latest/Allelelist.txt
 # author: IPD Team (ipdsubs@anthonynolan.org)
-# subset: TCRkit test fixture, 4 alleles copied verbatim from this release
+# subset: TCRkit test fixture, 7 alleles copied verbatim from this release
 AlleleID,Allele
 HLA00001,A*01:01:01:01
 HLA00005,A*02:01:01:01
 HLA00037,A*03:01:01:01
 HLA00132,B*07:02:01:01
+HLA00050,A*24:02:01:01
+HLA00315,B*42:01:01:01
+HLA00386,B*58:01:01:01

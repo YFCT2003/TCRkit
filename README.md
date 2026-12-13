@@ -84,6 +84,7 @@ validation rejects them. Annotated example (comments are not valid JSON):
     "dataset_version": "2026-10-21",
     "parser_version": "1",
     "label_semantics": {"0": "historical_negative", "1": "historical_positive"},
+    "cdr3_boundary_convention": null,  // optional; null = the source declares none
     "acquisition_date": null,          // optional; null = unknown
     "source_url": null,                // optional; null = unknown
     "known_coverage_gaps": null        // optional; null = unknown, [] = declared none
@@ -93,13 +94,25 @@ validation rejects them. Annotated example (comments are not valid JSON):
     "role": "reference_model",         // "user_corpus" in a corpus manifest
     "split": "train",                  // reference only: train | validation | test; not allowed for user_corpus
     "adapter": "piste",                // piste (fixed columns) | generic_table (needs column_mapping)
-    "column_mapping": null,            // generic_table: {"cdr3b": col, "epitope": col, "label": col, "hla": col (optional)}
+    "column_mapping": null,            // generic_table: {"cdr3b": col, "epitope": col, "label": col, ...}
     "path": "train_data.csv",
     "sha256": "<64 hex>",
     "expected_counts": {"row_count": 0, "accepted_count": 0, "label_counts": {"0": 0, "1": 0}}
   }]
 }
 ```
+
+`generic_table` maps `cdr3b`, `epitope` and `label` (required) plus `hla`, `chain`,
+`tcr_species`, `upstream_record_id` and `publication` (optional) to source columns. The optional
+ones are only ever read, never inferred: Stage 1 uses them to interpret the chain and species a
+record reports, to recognise two imports of one upstream record as a single Evidence Cluster, and to
+flag same-publication records with the same triplet as a possible duplicate (spec §4.1, §4.2).
+
+`cdr3_boundary_convention` is what the source declares about its own CDR3β boundaries:
+`anchor_inclusive` (already `C…F`) or `anchor_trimmed` (both anchor residues omitted, and restored
+deterministically with the declaration recorded as the basis). Declaring nothing is the safe default:
+a sequence that is not already anchor-inclusive is then kept with the reason
+`cdr3_boundary_unknown` and no residue is added or removed (spec §4.2).
 
 The counts describe reading only; quality curation happens in Stage 1 and never removes source records.
 `row_count` = data rows in the file; `accepted_count` = rows the adapter kept as source records (in V1,

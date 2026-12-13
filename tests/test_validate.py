@@ -22,7 +22,7 @@ def test_fixture_validates(mini):
         "mini_ref.validation",
         "mini_ref.test",
     ]
-    assert sum(a["row_count"] for a in v.assets) == 12
+    assert sum(a["row_count"] for a in v.assets) == 32
 
 
 def test_source_record_fields(mini):
@@ -33,9 +33,10 @@ def test_source_record_fields(mini):
     assert corpus["dataset_version"] == "2026-12-12"
     assert corpus["acquisition_date"] == "2026-12-12"
     assert corpus["source_url"] is None
-    assert corpus["sha256"].startswith("1b64eb27")
-    assert corpus["accepted_count"] == 5
-    assert corpus["column_mapping"] == {"cdr3b": "cdr3_beta", "epitope": "peptide", "hla": "mhc", "label": "label"}
+    assert corpus["sha256"].startswith("05e250f6")
+    assert corpus["accepted_count"] == 25
+    assert corpus["column_mapping"]["cdr3b"] == "cdr3_beta"
+    assert corpus["column_mapping"]["upstream_record_id"] == "upstream_id"
     assert corpus["label_semantics"]["1"] == "experimental_positive"
     assert corpus["known_coverage_gaps"] == ["hand-written test fixture"]
 
@@ -128,7 +129,7 @@ def test_undeclared_label_is_an_input_error(mini):
 def test_rows_with_missing_fields_are_still_source_records(mini):
     """Quality curation is Stage 1's job: a row with an empty HLA is still read and counted."""
     corpus = run_validate(mini).assets[0]
-    assert corpus["row_count"] == corpus["accepted_count"] == 5  # fixture row 5 has no HLA
+    assert corpus["row_count"] == corpus["accepted_count"] == 25  # one fixture row has no HLA
 
 
 def test_malformed_file_is_an_input_error(mini):

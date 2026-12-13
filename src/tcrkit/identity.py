@@ -1,0 +1,245 @@
+"""Canonical triplet identity (spec §4.2-§4.4) and stable identifiers (§3.2).
+
+Nothing here guesses. A source value is only rewritten when the rewrite is deterministic
+and its basis can be named: a declared writing convention, or a purely syntactic spelling
+repair. Anything else keeps its raw value together with a reason code, so that a record
+rejected from the strict task still carries whatever canonical identity could be derived
+(§4.2: strict-task eligibility and exposure-matching eligibility are separate).
+
+In particular, an anchor convention is never inferred from a terminal residue
+(`.scratch/tcrkit-v1/spec.md` ruling 7): a CDR3beta that is not already anchor-inclusive
+and whose source declares no convention is `cdr3_boundary_unknown`, not repaired.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")  # the 20 standard L-amino acids (§4.3)
+
+# Source-declared CDR3beta writing conventions (§4.2).
+ANCHOR_INCLUSIVE = "anchor_inclusive"  # already C...F
+ANCHOR_TRIMMED = "anchor_trimmed"      # source omits both anchor residues
+UNDECLARED = "undeclared"
+CONVENTIONS = (ANCHOR_INCLUSIVE, ANCHOR_TRIMMED, UNDECLARED)
+
+# HLA loci. Final Positive Eligibility is restricted to the classical class I loci (§4.4);
+# the other loci are still recognised, so that their class is known for donor evidence.
+CLASS_I_LOCI = frozenset({"A", "B", "C", "E", "F", "G"})
+CLASS_II_LOCI = frozenset(
+    {"DRA", "DRB1", "DRB3", "DRB4", "DRB5", "DQA1", "DQA2", "DQB1", "DQB2",
+     "DPA1", "DPA2", "DPB1", "DPB2", "DMA", "DMB", "DOA", "DOB"}
+)
+FINAL_POSITIVE_LOCI = frozenset({"A", "B", "C"})
+_LOCI_BY_LENGTH = sorted(CLASS_I_LOCI | CLASS_II_LOCI, key=len, reverse=True)
+
+# Mouse MHC nomenclature, recognised only to report it as such instead of as unparsable.
+_NON_HUMAN_MHC = re.compile(r"^(H-?2|RT1|BOLA|SLA|MAMU|PATR|GOGO)[-*]", re.IGNORECASE)
+_ALLELE = re.compile(r"^HLA-(?P<locus>[A-Z]+[0-9]?)\*(?P<fields>[0-9]+(?::[0-9]+)*)(?P<suffix>[A-Z])?$")
+_GROUP_SUFFIX = frozenset("PG")        # P / G group designations (§4.4)
+_EXPRESSION_SUFFIX = frozenset("NQLSCA")  # not normally expressed (§4.4)
+
+# Every reason code this module can emit, with the text reports use (§8.2 data_retention).
+REASONS: dict[str, str] = {
+    "cdr3_missing": "no CDR3beta value in the source record",
+    "cdr3_chain_conflict": "source declares a chain other than TRB for this sequence",
+    "cdr3_internal_stop": "stop codon inside the sequence (non-productive)",
+    "cdr3_unresolved_residue": "residue outside the 20 standard L-amino acids",
+    "cdr3_boundary_unknown": "not anchor-inclusive and the source declares no convention",
+    "cdr3_boundary_declared_mismatch": "source declares anchor-inclusive but the sequence is not",
+    "epitope_missing": "no epitope value in the source record",
+    "epitope_mixed_case": "mixed case may encode a modification or stereochemistry",
+    "epitope_nonstandard_residue": "residue outside the 20 standard L-amino acids",
+    "hla_missing": "no HLA value in the source record",
+    "hla_non_human": "non-human MHC nomenclature",
+    "hla_unparsable": "does not parse as an HLA allele designation",
+    "hla_ambiguous_multiple": "several alleles and the ambiguity cannot be resolved",
+    "hla_class_ii": "MHC class II allele; V1 defines no strict class II eligibility",
+    "hla_class_ii_pair": "MHC class II alpha/beta pair; V1 defines no strict class II eligibility",
+    "hla_locus_unsupported": "locus outside HLA-A/B/C",
+    "hla_low_resolution": "fewer than two fields (serological group or one-field type)",
+    "hla_group_designation": "P or G group designation, not a single allele",
+    "hla_abnormal_expression": "expression suffix: not a normally expressed allele",
+    "hla_allele_not_in_release": "syntactically valid but absent from the pinned IPD-IMGT/HLA release",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Cdr3:
+    canon: str        # anchor-inclusive junction, '' when none could be derived
+    reason: str       # '' when canon is set
+    convention: str   # the convention the source declared, as declared
+    basis: str        # why canon reads as it does; '' when there is no canonical form
+
+
+@dataclass(frozen=True, slots=True)
+class Epitope:
+    canon: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Hla:
+    canon: str       # normalised spelling at the source's own resolution, for identity matching
+    two_field: str   # two-field classical class I allele, '' unless Final-Positive eligible (§4.4)
+    mhc_class: str   # 'I' | 'II' | '' (unknown)
+    reason: str      # '' when two_field is set
+    basis: str       # spelling repairs applied; '' when the source spelling was already canonical
+
+
+def canon_cdr3(raw: str, convention: str = UNDECLARED, chain: str = "") -> Cdr3:
+    """Canonical CDR3beta: anchor-inclusive junction, C-start, F-end (§4.2).
+
+    `convention` is what the source declares about its own boundaries; `chain` is the
+    source-declared chain, if any. Neither is inferred from the sequence.
+    """
+    if convention not in CONVENTIONS:
+        raise ValueError(f"unknown CDR3beta convention {convention!r}; known: {CONVENTIONS}")
+    seq = "".join(raw.split()).upper()
+    if not seq:
+        return Cdr3("", "cdr3_missing", convention, "")
+    if chain and chain.upper() not in {"TRB", "B", "BETA", "TCRB"}:
+        return Cdr3("", "cdr3_chain_conflict", convention, "")
+    if "*" in seq:
+        return Cdr3("", "cdr3_internal_stop", convention, "")
+    if set(seq) - STANDARD_AA:
+        return Cdr3("", "cdr3_unresolved_residue", convention, "")
+
+    if convention == ANCHOR_TRIMMED:
+        return Cdr3(f"C{seq}F", "", convention,
+                    "anchor residues restored: source declares anchor_trimmed")
+    anchor_inclusive = seq.startswith("C") and seq.endswith("F") and len(seq) >= 2
+    if convention == ANCHOR_INCLUSIVE and not anchor_inclusive:
+        return Cdr3("", "cdr3_boundary_declared_mismatch", convention, "")
+    if not anchor_inclusive:
+        # Ruling 7: a differing terminal residue is not evidence of a trimmed convention.
+        return Cdr3("", "cdr3_boundary_unknown", convention, "")
+    return Cdr3(seq, "", convention, "source sequence is already anchor-inclusive")
+
+
+def canon_epitope(raw: str) -> Epitope:
+    """Canonical epitope: an unmodified linear peptide over the 20 standard residues (§4.3).
+
+    Case and whitespace are normalised deterministically. Mixed case is not normalised
+    away: it may encode a modification or stereochemistry, and a modified ligand must not
+    be de-modified into the same identity as the plain peptide.
+    """
+    seq = "".join(raw.split())
+    if not seq:
+        return Epitope("", "epitope_missing")
+    if seq != seq.upper() and seq != seq.lower():
+        return Epitope("", "epitope_mixed_case")
+    seq = seq.upper()
+    if set(seq) - STANDARD_AA:
+        return Epitope("", "epitope_nonstandard_residue")
+    return Epitope(seq, "")
+
+
+def complete_hla_spelling(raw: str) -> tuple[str, str]:
+    """Repair the two incomplete HLA spellings found in real sources: a missing `HLA-`
+    prefix and a missing `*` separator (§4.4). Both repairs are syntactic and the locus
+    is matched against the known locus list, so neither invents resolution; the returned
+    basis records what was changed. Validation against the pinned release happens after.
+    """
+    value = "".join(raw.split()).upper()
+    repairs = []
+    if not value.startswith("HLA-") and any(
+        value.startswith(locus) and value[len(locus):len(locus) + 1] in {"*", *"0123456789"}
+        for locus in _LOCI_BY_LENGTH
+    ):
+        value = f"HLA-{value}"
+        repairs.append("added HLA- prefix")
+    if value.startswith("HLA-") and "*" not in value:
+        body = value[4:]
+        for locus in _LOCI_BY_LENGTH:
+            if body.startswith(locus) and body[len(locus):len(locus) + 1].isdigit():
+                value = f"HLA-{locus}*{body[len(locus):]}"
+                repairs.append("inserted * separator")
+                break
+    return value, "; ".join(repairs)
+
+
+def _canon_one_hla(raw: str, alleles: frozenset[str]) -> Hla:
+    value, basis = complete_hla_spelling(raw)
+    m = _ALLELE.match(value)
+    if m is None:
+        reason = "hla_non_human" if _NON_HUMAN_MHC.match(raw.strip()) else "hla_unparsable"
+        return Hla("", "", "", reason, basis)
+
+    locus, fields, suffix = m["locus"], m["fields"].split(":"), m["suffix"] or ""
+    mhc_class = "I" if locus in CLASS_I_LOCI else "II" if locus in CLASS_II_LOCI else ""
+    if suffix in _GROUP_SUFFIX:
+        reason = "hla_group_designation"
+    elif suffix in _EXPRESSION_SUFFIX:
+        reason = "hla_abnormal_expression"
+    elif locus not in FINAL_POSITIVE_LOCI:
+        reason = "hla_class_ii" if mhc_class == "II" else "hla_locus_unsupported"
+    elif len(fields) < 2:
+        reason = "hla_low_resolution"
+    elif f"{locus}*{fields[0]}:{fields[1]}" not in alleles:
+        reason = "hla_allele_not_in_release"
+    else:
+        return Hla(value, f"HLA-{locus}*{fields[0]}:{fields[1]}", mhc_class, "", basis)
+    return Hla(value, "", mhc_class, reason, basis)
+
+
+def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:
+    """Resolve an HLA restriction against the pinned IPD-IMGT/HLA release (§4.4).
+
+    A regular expression only decides syntax; existence is decided by `alleles`, the
+    two-field allele set of the pinned release. `two_field` is set only for a unique,
+    valid, normally expressed two-field HLA-A/B/C allele - the Final Positive requirement.
+    `canon` keeps the source's own resolution so that a record which is not Final-Positive
+    eligible still has an HLA identity for exposure matching.
+    """
+    if not "".join(raw.split()):
+        return Hla("", "", "", "hla_missing", "")
+    parts = [p for p in re.split(r"[/,]", raw) if "".join(p.split())]
+    if len(parts) == 1:
+        return _canon_one_hla(parts[0], alleles)
+
+    resolved = [_canon_one_hla(p, alleles) for p in parts]
+    canon = "/".join(h.canon or "".join(p.split()).upper() for h, p in zip(resolved, parts))
+    basis = "; ".join(dict.fromkeys(h.basis for h in resolved if h.basis))
+    classes = {h.mhc_class for h in resolved}
+    if classes == {"II"}:
+        # An alpha/beta pair is reliable evidence of class II even though V1 defines no
+        # strict class II eligibility rules (§4.4).
+        return Hla(canon, "", "II", "hla_class_ii_pair", basis)
+    return Hla(canon, "", "", "hla_ambiguous_multiple", basis)
+
+
+def load_alleles(allelelist: Path) -> frozenset[str]:
+    """Two-field allele names of a pinned IPD-IMGT/HLA release, from its Allelelist.txt."""
+    names = set()
+    with open(allelelist, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("#") or line.startswith("AlleleID"):
+                continue
+            allele = line.strip().split(",")[-1]
+            locus, _, fields = allele.partition("*")
+            field = fields.split(":")
+            if locus and len(field) >= 2:
+                names.add(f"{locus}*{field[0]}:{field[1]}")
+    if not names:
+        raise ValueError(f"{allelelist}: no allele names found")
+    return frozenset(names)
+
+
+def _digest(*parts: str) -> str:
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def entity_id(cdr3_canon: str, epitope_canon: str, hla_canon: str) -> str:
+    """Identity of a Canonical Entity: a function of the canonical triplet alone, so it is
+    stable across runs and input orderings and never a CSV row number (§3.2)."""
+    return _digest("entity", cdr3_canon, epitope_canon, hla_canon)
+
+
+def evidence_id(asset_id: str, source_values: tuple[str, ...], occurrence: int) -> str:
+    """Identity of an Evidence Record: its source asset and its raw values. `occurrence`
+    distinguishes rows of one asset whose source values are identical in every column,
+    which are interchangeable, so the set of ids does not depend on input order (§3.2)."""
+    return _digest("evidence", asset_id, *source_values, str(occurrence))
