@@ -97,34 +97,63 @@ def test_without_a_declared_convention_no_residue_is_added_or_removed(mini):
 
 
 def test_a_declared_convention_is_converted_deterministically_and_recorded(mini):
-    """§4.2: a source that declares anchor-trimmed boundaries is converted by the versioned
-    source adaptation, and the basis of the conversion is kept."""
+    """§4.2.3 B3a: a source that declares *which* anchor residues it omitted is converted by
+    the versioned source adaptation, and the basis of the conversion is kept."""
     undeclared = one(curated(mini).evidence, "ASSLWEKLAKNIQY")
     assert (undeclared["cdr3_canon"], undeclared["cdr3_reason"]) == ("", "cdr3_boundary_unknown")
 
     edit_json(mini / "corpus_manifest.json",
-              lambda m: m["corpus"].update(cdr3_boundary_convention="anchor_trimmed"))
+              lambda m: m["corpus"].update(cdr3_boundary_convention="anchor_trimmed_cf"))
     ev = curated(mini).evidence
     r = one(ev, "ASSLWEKLAKNIQY")
     assert r["cdr3_canon"] == "CASSLWEKLAKNIQYF"
-    assert r["cdr3_boundary_convention"] == "anchor_trimmed"
-    assert "anchor_trimmed" in r["cdr3_conversion_basis"]
+    assert r["cdr3_boundary_convention"] == "anchor_trimmed_cf"
+    assert r["cdr3_identity_basis"] == "source_declared"
+    assert "the omitted residues are C and F" in r["cdr3_conversion_basis"]
     # the declaration belongs to that source only; the reference source keeps its own
     assert one(ev, "CASSGTSYGYT")["cdr3_boundary_convention"] == "undeclared"
 
 
+def test_anchor_trimmed_without_declared_residues_is_not_restored(mini):
+    """§4.2.3 B3b (final ruling 1): declaring only that the anchors were omitted does not make
+    their restoration determinate, so nothing is added and the record keeps a locatable
+    reason. V1 does not fall back on "human functional TRBJ always ends in F"."""
+    edit_json(mini / "corpus_manifest.json",
+              lambda m: m["corpus"].update(cdr3_boundary_convention="anchor_trimmed"))
+    r = one(curated(mini).evidence, "ASSLWEKLAKNIQY")
+    assert (r["cdr3_canon"], r["cdr3_reason"]) == ("", "cdr3_anchor_residues_undeclared")
+    assert (r["cdr3_identity_basis"], r["cdr3_conversion_basis"]) == ("unresolved", "")
+    assert not r["final_positive_eligible"] and not r["as_donor_eligible"]
+
+
 def test_a_declaration_is_followed_but_a_disagreeing_row_is_locatable(mini):
-    """§4.2: the declaration is the basis of the conversion, so it is not second-guessed
+    """§4.2.3 B3a: the declaration is the basis of the conversion, so it is not second-guessed
     from the residues. The one row where declaration and sequence could disagree - a
     trimmed sequence that already reads C...F - says so in its recorded basis."""
     edit_json(mini / "corpus_manifest.json",
-              lambda m: m["corpus"].update(cdr3_boundary_convention="anchor_trimmed"))
+              lambda m: m["corpus"].update(cdr3_boundary_convention="anchor_trimmed_cf"))
     ev = curated(mini).evidence
     trimmed = one(ev, "ASSLWEKLAKNIQY")
     already = one(ev, "CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01")
     assert "already read" not in trimmed["cdr3_conversion_basis"]
     assert already["cdr3_canon"] == "CCASSIRSSYEQYFF"
     assert "already read C...F" in already["cdr3_conversion_basis"]
+
+
+def test_a_declared_atypical_anchor_is_kept_and_stays_eligible(mini):
+    """§4.2.3 B2: with a source declaration behind it, a junction that does not read C...F
+    keeps its real residue, is flagged, and its task eligibility is unaffected - while the
+    same sequence form with no declaration gets no canonical identity at all (B5)."""
+    undeclared = one(curated(mini).evidence, "CASSLGQAYEQYV")
+    assert (undeclared["cdr3_canon"], undeclared["cdr3_reason"]) == ("", "cdr3_boundary_unknown")
+    assert not undeclared["final_positive_eligible"]
+
+    edit_json(mini / "corpus_manifest.json",
+              lambda m: m["corpus"].update(cdr3_boundary_convention="anchor_inclusive"))
+    r = one(curated(mini).evidence, "CASSLGQAYEQYV")
+    assert r["cdr3_canon"] == "CASSLGQAYEQYV"          # the V is kept, not rewritten to F
+    assert (r["cdr3_identity_basis"], r["cdr3_atypical_anchor"]) == ("source_declared", "j_anchor")
+    assert r["final_positive_eligible"] and r["as_donor_eligible"]
 
 
 def test_both_incomplete_hla_spellings_resolve_to_the_same_allele(mini):
@@ -387,7 +416,7 @@ def test_retention_separates_source_records_evidence_and_unique_triplets(mini):
         cur.evidence["entity_id"] != "", "entity_id"
     ].nunique()
     assert r["unique_triplets"] < r["evidence_records"]
-    assert r["evidence_by_role"] == {"user_corpus": 26, "reference_model": 12}
+    assert r["evidence_by_role"] == {"user_corpus": 27, "reference_model": 12}
 
 
 def test_every_reason_code_emitted_has_a_documented_meaning(mini):
@@ -402,7 +431,7 @@ def test_every_reason_code_emitted_has_a_documented_meaning(mini):
 def test_every_rejection_reason_is_counted(mini):
     cur = curated(mini)
     counts = cur.retention["final_positive_rejections"]
-    assert counts["cdr3_boundary_unknown"] == 5
+    assert counts["cdr3_boundary_unknown"] == 6
     assert sum(counts.values()) == sum(len(r) for r in cur.evidence["final_positive_rejections"])
     assert cur.retention["final_positive_eligible"] + len(
         [r for r in cur.evidence["final_positive_rejections"] if r]

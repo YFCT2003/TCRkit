@@ -152,6 +152,10 @@ def _read_asset(asset: dict, alleles: frozenset[str]) -> pd.DataFrame:
             "cdr3_reason": [c.reason for c in cdr3],
             "cdr3_boundary_convention": [c.convention for c in cdr3],
             "cdr3_conversion_basis": [c.basis for c in cdr3],
+            # §4.2.2: what the canonical identity rests on, kept apart from the retention of
+            # the source record and from task eligibility. Never omitted, never collapsed.
+            "cdr3_identity_basis": [c.identity_basis for c in cdr3],
+            "cdr3_atypical_anchor": [c.atypical_anchor for c in cdr3],
             "cdr3_length": [len(c.canon) for c in cdr3],
             "epitope_canon": [e.canon for e in epitope],
             "epitope_reason": [e.reason for e in epitope],
@@ -299,6 +303,11 @@ def _add_eligibility(ev: pd.DataFrame, cfg: Config) -> None:
     Task length limits are not statements about biological legality: a record outside
     `task.cdr3_length_range` or `task.epitope_lengths` keeps its canonical identity and can
     still be a donor and enter the PKB (§4.2, §4.3).
+
+    §4.6 requires `cdr3_identity_basis in {source_declared, format_assumed}` for either
+    eligibility, and that `format_assumed` and an atypical anchor do not lower it. Both hold
+    by construction and need no separate test: `unresolved` is exactly the state that carries
+    a `cdr3_reason`, which `_reasons` already rejects on, while the other two carry none.
     """
     rows = list(ev.itertuples(index=False))
     ev["final_positive_rejections"] = [_reasons(r, cfg, donor=False) for r in rows]
@@ -358,6 +367,26 @@ def _retention(ev: pd.DataFrame) -> dict:
         "pkb_relations": {
             k: int(v) for k, v in ev.loc[ev["pkb_relation"] != "", "pkb_relation"].value_counts().items()
         },
+        # §4.5: a reliable positive with no canonical identity is kept and counted here
+        # instead of being given a fabricated Full or Partial relation. These known binders
+        # cannot take part in the §6.4 L3 exclusion - the measured count is the disclosure,
+        # and no theoretical bound is estimated (§12 L16d).
+        "reliable_positives_without_canonical_identity": int(
+            (ev["reliable_positive"] & ((ev["cdr3_canon"] == "") | (ev["epitope_canon"] == ""))).sum()
+        ),
+        # §4.2.2 / §8.2: what the canonical CDR3beta identities rest on.
+        "cdr3_identity_basis": {
+            k: int(v) for k, v in ev["cdr3_identity_basis"].value_counts().items()
+        },
+        "cdr3_atypical_anchor": {
+            k: int(v)
+            for k, v in ev.loc[ev["cdr3_atypical_anchor"] != "", "cdr3_atypical_anchor"]
+            .value_counts().items()
+        },
+        "cdr3_anchor_restored_from_declaration": int(
+            ((ev["cdr3_boundary_convention"] == identity.ANCHOR_TRIMMED_CF)
+             & (ev["cdr3_canon"] != "")).sum()
+        ),
         "final_positive_lost_to_multi_target": int(ev["final_positive_lost_to_multi_target"].sum()),
         "as_donor_lost_to_multi_target": int(ev["as_donor_lost_to_multi_target"].sum()),
         "conflict_isolated": int(ev["conflict_isolated"].sum()),

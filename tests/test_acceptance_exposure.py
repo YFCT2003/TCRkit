@@ -35,6 +35,9 @@ def test_pkb(cur):
     assert cur.retention["pkb_relations"] == {"full": 19, "partial": 4}
     # artificial negatives are no evidence of non-binding and never enter the PKB (§4.1.6)
     assert "CAWGGVQGINEQYF" not in pkb.binders_of("KLGGALQAK")
+    # §4.5 (Rev 1.4): a reliable positive with no canonical identity is counted, not faked
+    assert cur.retention["reliable_positives_without_canonical_identity"] > 0
+    assert all(cdr3 for binders in pkb.binders.values() for cdr3 in binders)
 
 
 def test_exposure(cur):

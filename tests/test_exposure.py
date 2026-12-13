@@ -335,6 +335,47 @@ def test_the_report_holds_the_four_state_matrix_per_model_and_split(cur):
     assert train["historical_label"] == {"both": 2, "negative": 1, "positive": 4}
 
 
+def test_the_report_discloses_what_each_source_identity_rests_on(cur):
+    """§4.8, §8.2 (Rev 1.4): per source, the three-state `cdr3_identity_basis` distribution,
+    the atypical-anchor count and the compatibility assumption its verdicts depend on."""
+    report = cur.exposure_report
+    train = report["models"]["mini_ref"]["by_split"]["train"]
+    # PISTE declares no convention, so its canonical identities are format_assumed and the
+    # rest could not be resolved. Nothing here is source_declared.
+    assert train["declared_cdr3_boundary_conventions"] == ["undeclared"]
+    assert train["cdr3_identity_basis"] == {"format_assumed": 6, "unresolved": 1}
+    assert sum(train["cdr3_identity_basis"].values()) == train["records"]
+    assert train["cdr3_atypical_anchor"] == 0
+    assert report["compatibility_assumptions"] == {
+        "format_assumed": "default_anchor_inclusive_cf"
+    }
+
+
+def test_a_declared_source_identity_is_told_apart_from_an_assumed_one(mini):
+    """§4.2.2: the same sequences, now with a traceable source declaration behind them, are
+    `source_declared` rather than resting on the default compatibility assumption."""
+    edit_json(mini / "reference_manifest.json",
+              lambda m: m["reference_model"].update(cdr3_boundary_convention="anchor_inclusive"))
+    train = curated(mini).exposure_report["models"]["mini_ref"]["by_split"]["train"]
+    assert train["declared_cdr3_boundary_conventions"] == ["anchor_inclusive"]
+    # under the declaration the one unresolved record is kept verbatim as an atypical anchor
+    assert train["cdr3_identity_basis"] == {"source_declared": 7}
+    assert train["cdr3_atypical_anchor"] == 1
+
+
+def test_identity_basis_does_not_change_the_four_state_verdict(mini):
+    """§4.8 (Rev 1.4): the four states describe whether identities matched, not how reliable
+    the identity basis is. A corpus candidate and a reference record that canonicalise to the
+    same junction are `confirmed_exposure` whether that rests on a declaration or on the
+    default assumption - the dependence is disclosed per source, not re-encoded per record."""
+    assumed = state(curated(mini), "CASSIRSSYEQYF", "cdr3", split="train")
+    edit_json(mini / "reference_manifest.json",
+              lambda m: m["reference_model"].update(cdr3_boundary_convention="anchor_inclusive"))
+    declared = state(curated(mini), "CASSIRSSYEQYF", "cdr3", split="train")
+    assert assumed["state"] == declared["state"] == CONFIRMED
+    assert assumed["matched"] == declared["matched"]
+
+
 # --- determinism (§9) ---------------------------------------------------------------------
 
 

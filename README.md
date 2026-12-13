@@ -115,11 +115,24 @@ ones are only ever read, never inferred: Stage 1 uses them to interpret the chai
 record reports, to recognise two imports of one upstream record as a single Evidence Cluster, and to
 flag same-publication records with the same triplet as a possible duplicate (spec §4.1, §4.2).
 
-`cdr3_boundary_convention` is what the source declares about its own CDR3β boundaries:
-`anchor_inclusive` (already `C…F`) or `anchor_trimmed` (both anchor residues omitted, and restored
-deterministically with the declaration recorded as the basis). Declaring nothing is the safe default:
-a sequence that is not already anchor-inclusive is then kept with the reason
-`cdr3_boundary_unknown` and no residue is added or removed (spec §4.2).
+`cdr3_boundary_convention` is what the source declares about its own CDR3β boundaries, and the
+declaration must itself have a traceable basis in the source's own documentation — it is never made
+to raise the retention rate (spec §4.2.3):
+
+| Declared | Effect |
+|---|---|
+| `anchor_inclusive` | the source publishes anchor-inclusive junctions. A sequence that does not read `C…F` is **kept verbatim** and flagged `atypical_junction_anchor`: under that declaration the terminal residue is a real one, and eligibility is unaffected. `C…F` is only this tool's default compatibility format — IMGT classifies human TRBJ2-7\*02 as ORF with J-PHE 118 replaced by Val, so `C…YV` can be a real junction |
+| `anchor_trimmed_cf` | the source omits both anchor residues **and states they are C and F**, so restoring them is determinate |
+| `anchor_trimmed` | the anchors are omitted but the source does not say which residues they were. No restoration is determinate, so the record is kept with the reason `cdr3_anchor_residues_undeclared` and no canonical identity |
+| absent | nothing is declared. A sequence reading `C…F` is accepted under the named `default_anchor_inclusive_cf` compatibility assumption, which is recorded per record and is **not** source evidence; anything else is kept with the reason `cdr3_boundary_unknown` and no residue is added or removed |
+
+A convention is never inferred from a terminal residue, a similar sequence, a length, a V/J gene name
+or a cross-database match. Every record carries `cdr3_identity_basis` — `source_declared`,
+`format_assumed` or `unresolved` — which keeps three things apart: that the source record is retained
+(always), what its canonical identity rests on, and whether it is eligible for the benchmark task.
+`source_declared` means the boundary writing has a source declaration behind it, never that the
+sequence has been verified biologically. Records with no canonical identity stay in the table, are
+counted separately in `data_retention`, and are given no fabricated PKB relation (spec §4.5, §12 L16).
 
 The counts describe reading only; quality curation happens in Stage 1 and never removes source records.
 `row_count` = data rows in the file; `accepted_count` = rows the adapter kept as source records (in V1,

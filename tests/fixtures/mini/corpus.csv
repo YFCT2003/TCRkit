@@ -24,4 +24,5 @@ CASSLNRGNEQFF,GILGFVFTL,H-2-Db,1,s8,,,,,non-human MHC nomenclature
 CASSLQRGNEQFF,GILGFVFTL,HLA-A*02:999,1,s8,,,,,syntactically valid allele absent from the pinned release
 CASSLVVGNEQFF,GILGFVFTL,HLA-A*02:01,1,s9,,,,PUB2,same publication and triplet as s10
 CASSLVVGNEQFF,GILGFVFTL,HLA-A*02:01,1,s10,,,,PUB2,possible evidence duplicate without a declared cluster
-ASSLWEKLAKNIQY,GILGFVFTL,HLA-A*02:01,1,s11,,,,,anchor-trimmed form; only convertible when the source declares the convention
+ASSLWEKLAKNIQY,GILGFVFTL,HLA-A*02:01,1,s11,,,,,anchor-trimmed form; only convertible when the source declares which residues it omitted
+CASSLGQAYEQYV,GILGFVFTL,HLA-A*02:01,1,s12,,,,,atypical J anchor (TRBJ2-7*02 form); real residue only under a declared anchor_inclusive convention

@@ -44,6 +44,26 @@ def test_full_and_partial_are_recorded_separately(cur):
     assert cur.retention["pkb_relations"]["full"] > cur.retention["pkb_relations"]["partial"] > 0
 
 
+def test_a_positive_without_canonical_identity_gets_no_relation_but_is_counted(cur):
+    """§4.5 (Rev 1.4): a reliable positive whose canonical identity could not be established
+    is kept and counted, never given a fabricated Full or Partial relation - and never
+    indexed under its raw sequence."""
+    ev = cur.evidence
+    unresolved = ev[ev["reliable_positive"] & (ev["cdr3_canon"] == "")]
+    assert len(unresolved) > 0
+    assert (unresolved["pkb_relation"] == "").all()
+    indexed = {cdr3 for binders in cur.pkb.binders.values() for cdr3 in binders}
+    assert indexed.isdisjoint(set(unresolved["source_cdr3b"]))
+    assert "" not in indexed
+
+    counted = cur.retention["reliable_positives_without_canonical_identity"]
+    assert counted == int(
+        (ev["reliable_positive"] & ((ev["cdr3_canon"] == "") | (ev["epitope_canon"] == ""))).sum()
+    ) > 0
+    # the loss is disclosed as a measured count only; no theoretical bound is estimated (L16d)
+    assert isinstance(counted, int)
+
+
 def test_a_restriction_absent_from_the_pinned_release_is_partial_not_full(cur):
     """§4.4, §4.5: an unconfirmed restriction is "not fully determined", so Partial."""
     assert cur.pkb.reason[("CASSLQRGNEQFF", "GILGFVFTL")] == "partial"

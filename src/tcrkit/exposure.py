@@ -46,6 +46,7 @@ import pandas as pd
 
 from tcrkit.config import Config
 from tcrkit.distance import neighbor_pairs
+from tcrkit.identity import DEFAULT_ANCHOR_ASSUMPTION, FORMAT_ASSUMED
 
 # train + validation = Development Exposure: both were seen while fitting and selecting the
 # model, so both take part in the hard exclusion. `test` is reported only (§3.1, §4.8).
@@ -283,6 +284,15 @@ def coverage_table(exposure: pd.DataFrame, evidence: pd.DataFrame,
             "cdr3_canonical": int((group["cdr3_canon"] != "").sum()),
             "epitope_canonical": int((group["epitope_canon"] != "").sum()),
             "hla_canonical": int((group["hla_canon"] != "").sum()),
+            # §4.8 (Rev 1.4): what this source's canonical CDR3beta identities rest on, so a
+            # reader can see how much of its exposure verdict depends on the default
+            # compatibility assumption rather than on a source declaration.
+            "declared_cdr3_boundary_convention": group["cdr3_boundary_convention"].iloc[0],
+            "cdr3_identity_basis": {
+                basis: int(n)
+                for basis, n in sorted(Counter(group["cdr3_identity_basis"]).items())
+            },
+            "cdr3_atypical_anchor": int((group["cdr3_atypical_anchor"] != "").sum()),
         })
     table = pd.DataFrame(rows)
     if table.empty:
@@ -329,6 +339,15 @@ def exposure_report(exposure: pd.DataFrame, coverage: pd.DataFrame,
                     f"{field}_rate": round(int(asset[f"{field}_canonical"]) / int(asset["records"]), 4)
                     for field in ("cdr3", "epitope", "hla")
                 } if int(asset["records"]) else {},
+                # §4.8 / §8.2 (Rev 1.4): per source, what its canonical CDR3beta identities
+                # rest on and which compatibility assumptions its exposure verdicts depend on.
+                "cdr3_identity_basis": _sum_dicts(
+                    rows.loc[rows["role"] == role, "cdr3_identity_basis"]
+                ),
+                "cdr3_atypical_anchor": int(asset.get("cdr3_atypical_anchor", 0)),
+                "declared_cdr3_boundary_conventions": sorted(
+                    set(rows.loc[rows["role"] == role, "declared_cdr3_boundary_convention"])
+                ),
             }
         dev = rows[rows["development_exposure"]]
         models[model] = {
@@ -357,10 +376,24 @@ def exposure_report(exposure: pd.DataFrame, coverage: pd.DataFrame,
         "models": models,
         # §4.8: the certificate may claim no Reference-Unseen guarantee for these sources.
         "degraded_sources": degraded,
+        # §4.2.2 / §12 L16a: the one named compatibility assumption a `format_assumed`
+        # identity rests on. It is a statement about writing format, not source evidence, so
+        # a match it took part in must not be described as verified by the source.
+        "compatibility_assumptions": {
+            FORMAT_ASSUMED: DEFAULT_ANCHOR_ASSUMPTION,
+        },
         "verified_complete_models": sorted(
             model for model, m in models.items() if m["coverage_status"] == "verified_complete"
         ),
     }
+
+
+def _sum_dicts(column: Iterable[dict[str, int]]) -> dict[str, int]:
+    """Add up per-asset count dictionaries; one split may hold several assets."""
+    total: Counter[str] = Counter()
+    for counts in column:
+        total.update(counts)
+    return {key: int(n) for key, n in sorted(total.items())}
 
 
 def _reason_counts(rows: pd.DataFrame, reference: pd.DataFrame) -> dict[str, int]:

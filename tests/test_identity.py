@@ -4,7 +4,11 @@ import pytest
 from tcrkit.identity import (
     ANCHOR_INCLUSIVE,
     ANCHOR_TRIMMED,
+    ANCHOR_TRIMMED_CF,
+    FORMAT_ASSUMED,
+    SOURCE_DECLARED,
     UNDECLARED,
+    UNRESOLVED,
     canon_cdr3,
     canon_epitope,
     canon_hla,
@@ -26,33 +30,70 @@ ALLELES = frozenset({
 # --- CDR3beta (§4.2) -------------------------------------------------------------------
 
 
-def test_anchor_inclusive_sequence_is_canonical_as_is():
+def test_undeclared_anchor_inclusive_sequence_is_taken_under_the_named_assumption():
+    """§4.2.3 B4: accepted as it stands, but the assumption it rests on is recorded."""
     c = canon_cdr3("CASSIRSSYEQYF")
     assert (c.canon, c.reason, c.convention) == ("CASSIRSSYEQYF", "", UNDECLARED)
-    assert "already anchor-inclusive" in c.basis
+    assert c.identity_basis == FORMAT_ASSUMED
+    assert "default_anchor_inclusive_cf" in c.basis
+    assert "not source evidence" in c.basis
+
+
+def test_declared_anchor_inclusive_sequence_rests_on_the_declaration():
+    """§4.2.3 B1: the same sequence, but its identity now has a source declaration behind it."""
+    c = canon_cdr3("CASSIRSSYEQYF", ANCHOR_INCLUSIVE)
+    assert (c.canon, c.identity_basis, c.atypical_anchor) == (
+        "CASSIRSSYEQYF", SOURCE_DECLARED, "")
 
 
 def test_case_and_whitespace_are_normalised():
     assert canon_cdr3(" cassirssyeqyf ").canon == "CASSIRSSYEQYF"
 
 
-@pytest.mark.parametrize("raw", ["CATSSTGTGGGETQY", "CASSGTSYGYT", "ASSIRSSYEQYF", "ASSIRSSYEQY"])
+@pytest.mark.parametrize("raw", ["CATSSTGTGGGETQY", "CASSGTSYGYT", "ASSIRSSYEQYF", "ASSIRSSYEQY",
+                                 "CASSLGQAYEQYV"])
 def test_undeclared_convention_never_adds_or_removes_anchor_residues(raw):
-    """Ruling 7 and §4.2: a differing terminal residue is not evidence of a convention."""
+    """Ruling 7 and §4.2.3 B5: a differing terminal residue is not evidence of a convention.
+
+    `C...YV` is included deliberately: it may be a real TRBJ2-7*02 junction, but with no
+    source declaration it is indistinguishable from a trimmed or truncated writing, so V1
+    does not release it (final ruling, §4.2.3 B5).
+    """
     c = canon_cdr3(raw, UNDECLARED)
-    assert (c.canon, c.reason) == ("", "cdr3_boundary_unknown")
+    assert (c.canon, c.reason, c.identity_basis) == ("", "cdr3_boundary_unknown", UNRESOLVED)
 
 
-def test_declared_anchor_trimmed_source_is_converted_with_its_basis():
+def test_declared_anchor_trimmed_cf_is_restored_with_its_basis():
+    """§4.2.3 B3a: the source states the omitted residues, so restoring them is determinate."""
+    c = canon_cdr3("ASSIRSSYEQY", ANCHOR_TRIMMED_CF)
+    assert (c.canon, c.convention, c.identity_basis) == (
+        "CASSIRSSYEQYF", ANCHOR_TRIMMED_CF, SOURCE_DECLARED)
+    assert "the omitted residues are C and F" in c.basis
+
+
+def test_declared_anchor_trimmed_without_the_residues_is_unresolved():
+    """§4.2.3 B3b (final ruling 1): declaring only that the anchors were omitted does not say
+    which they were, so no restoration is determinate and nothing is guessed."""
     c = canon_cdr3("ASSIRSSYEQY", ANCHOR_TRIMMED)
-    assert c.canon == "CASSIRSSYEQYF"
-    assert c.convention == ANCHOR_TRIMMED
-    assert "anchor_trimmed" in c.basis
+    assert (c.canon, c.reason, c.identity_basis) == (
+        "", "cdr3_anchor_residues_undeclared", UNRESOLVED)
 
 
-def test_declared_anchor_inclusive_that_is_not_anchor_inclusive_is_rejected():
-    c = canon_cdr3("CASSGTSYGYT", ANCHOR_INCLUSIVE)
-    assert (c.canon, c.reason) == ("", "cdr3_boundary_declared_mismatch")
+@pytest.mark.parametrize(
+    "raw, end",
+    [
+        ("CASSLGQAYEQYV", "j_anchor"),   # the TRBJ2-7*02 case: J-PHE 118 replaced by Val
+        ("ASSIRSSYEQYF", "c_anchor"),
+        ("ASSIRSSYEQYV", "both"),
+    ],
+)
+def test_declared_anchor_inclusive_keeps_an_atypical_anchor_verbatim(raw, end):
+    """§4.2.3 B2: under that declaration the terminal residue is real, not a defect. It is
+    kept as it stands, flagged, and its eligibility is unaffected."""
+    c = canon_cdr3(raw, ANCHOR_INCLUSIVE)
+    assert (c.canon, c.reason) == (raw, "")
+    assert (c.identity_basis, c.atypical_anchor) == (SOURCE_DECLARED, end)
+    assert "not rewritten" in c.basis
 
 
 @pytest.mark.parametrize(
