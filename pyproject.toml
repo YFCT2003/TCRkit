@@ -12,10 +12,11 @@ dependencies = [
     "pandas",
     "pydantic>=2",
     "PyYAML",
+    "rapidfuzz",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["hypothesis", "pytest"]
 
 [project.scripts]
 tcrkit = "tcrkit.cli:main"

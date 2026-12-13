@@ -8,11 +8,14 @@ metadata or label meaning - every value below is declared by the manifest, as a 
 declare it, and unknown values stay unknown.
 """
 import json
+import time
+import tracemalloc
 
 import pandas as pd
 import pytest
 
 from tcrkit.curation import curate
+from tcrkit.distance import distance, neighbor_pairs
 from tcrkit.io import sha256_file
 from tcrkit.run import validate
 from conftest import FIXTURES
@@ -169,3 +172,32 @@ def test_real_task_filters_do_not_remove_donor_or_pkb_evidence(real_evidence):
     assert len(others) > 0
     assert others["as_donor_eligible"].all()
     assert (others["pkb_relation"] != "").all()
+
+
+def test_real_neighbor_index_cost_is_measured_and_recorded(real_stage1, tmp_path_factory):
+    """Ruling 4: the cost of the neighbour index on the real, deduplicated canonical CDR3beta
+    and epitope sets, at the k the configuration actually uses. A record only: no threshold
+    is asserted, and nothing here is a promise about running time or data size (§10, §12 L13).
+    Time is measured without tracing; peak memory is tracemalloc's peak of Python
+    allocations in a second, traced call."""
+    validation, curation = real_stage1
+    iso = validation.config.isolation
+    ev = curation.evidence
+    report = {}
+    for name, column, k in [("cdr3", "cdr3_canon", iso.cdr3.min_allowed_distance),
+                            ("epitope", "epitope_canon", iso.epitope.min_allowed_distance)]:
+        seqs = sorted(set(ev[column]) - {""})
+        start = time.perf_counter()
+        pairs = neighbor_pairs(seqs, k)
+        seconds = time.perf_counter() - start
+        tracemalloc.start()
+        neighbor_pairs(seqs, k)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert all(a < b and distance(a, b) < k for a, b in pairs)
+        report[name] = {"unique_sequences": len(seqs), "min_allowed_distance": k,
+                        "neighbor_pairs": len(pairs), "seconds": round(seconds, 2),
+                        "peak_traced_mib": round(peak / 2**20, 1)}
+    out = tmp_path_factory.getbasetemp() / "neighbor_index_real_data.json"
+    out.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"\nNeighbour index on example_data -> {out}\n{json.dumps(report, indent=2)}")
