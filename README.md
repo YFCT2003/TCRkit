@@ -63,8 +63,15 @@ sha256sum resources/ipd_imgt_hla/3.66.0/Allelelist.txt   # must match 3.66.0.sou
 ```
 
 The `# version: IPD-IMGT/HLA <release>` header of `Allelelist.txt` must name the configured release,
-otherwise validation stops: releases are never mixed. A test subset (4 alleles copied verbatim from
+otherwise validation stops: releases are never mixed. A test subset (11 alleles copied verbatim from
 3.66.0) lives in `tests/fixtures/mini/resources/`.
+
+V1 pins `Allelelist.txt` alone and **resolves no historical alias**: an allele that the pinned release
+renamed or deleted is reported as absent from it (`hla_allele_not_in_release`) rather than resolved to
+its current name. The record is kept with a locatable reason and never silently accepted, so this
+cannot produce a wrong certification, but it does cost data whose amount grows with the age gap
+between your sources and the pinned release. Deferred to a later version by spec §4.4 and declared as
+known limitation §12 L15.
 
 ## Input manifests
 

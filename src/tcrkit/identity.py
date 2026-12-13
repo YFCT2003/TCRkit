@@ -62,7 +62,8 @@ REASONS: dict[str, str] = {
     "hla_low_resolution": "fewer than two fields (serological group or one-field type)",
     "hla_group_designation": "P or G group designation, not a single allele",
     "hla_abnormal_expression": "expression suffix: not a normally expressed allele",
-    "hla_allele_not_in_release": "syntactically valid but absent from the pinned IPD-IMGT/HLA release",
+    "hla_allele_not_in_release": "syntactically valid but absent from the pinned IPD-IMGT/HLA "
+                                 "release; V1 resolves no historical alias (§12 L15)",
 }
 
 
@@ -208,6 +209,11 @@ def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:
     valid, normally expressed two-field HLA-A/B/C allele - the Final Positive requirement.
     `canon` keeps the source's own resolution so that a record which is not Final-Positive
     eligible still has an HLA identity for exposure matching.
+
+    V1 pins `Allelelist.txt` alone and resolves no historical alias, so an allele that was
+    renamed or deleted is reported as absent from the release rather than resolved: the
+    record is kept with a locatable reason and loses Final Positive Eligibility. Deferred
+    to a later version by §4.4 (Rev 1.3) and declared as §12 L15.
     """
     if not "".join(raw.split()):
         return Hla("", "", "", "hla_missing", "")

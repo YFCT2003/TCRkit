@@ -147,7 +147,9 @@ def test_high_resolution_information_is_kept():
 
 def test_syntactically_valid_allele_absent_from_the_release_is_invalid():
     """§4.4: a regular expression is not the only validation; existence comes from the
-    pinned IPD-IMGT/HLA release."""
+    pinned IPD-IMGT/HLA release. A renamed or deleted allele lands here too: V1 pins
+    Allelelist.txt alone and resolves no historical alias, deferred by §4.4 (Rev 1.3) and
+    declared as §12 L15. It is reported, never resolved and never silently accepted."""
     h = canon_hla("HLA-A*02:999", ALLELES)
     assert (h.two_field, h.reason) == ("", "hla_allele_not_in_release")
     assert h.canon == "HLA-A*02:999"  # identity kept for exposure matching
