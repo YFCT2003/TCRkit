@@ -6,7 +6,7 @@ what Stage 2 can show and name the ticket that closes them.
 """
 import pytest
 
-from conftest import A2, ref_row, row, write_reference
+from conftest import A2, edit_yaml, ref_row, row, write_reference
 from test_split import DONOR_ROWS, NEUTRAL_REFERENCE, falsified, infeasible, planned, write_corpus
 from tcrkit.curation import curate
 from tcrkit.run import validate
@@ -23,7 +23,9 @@ pytestmark = pytest.mark.acceptance
 def test_split(mini):
     """§11 Split: Internal must be seen; External is isolated from the current Training and
     from a `verified_complete` model's Development Exposure (`train` + `validation`);
-    donor-only receptors do not leak; an oversized component is reported and never cut.
+    Internal's CDR3beta is isolated from that same Development Exposure while its epitopes
+    may be exposed (Rev 1.5); donor-only receptors do not leak; an oversized component is
+    reported and never cut.
 
     Ticket 06 consumes the frozen allocation when it generates the negatives.
     """
@@ -57,14 +59,21 @@ def test_split(mini):
     assert not set(external["epitope_canon"]) & set(train["epitope_canon"])
     assert not set(external["epitope_canon"]) & {"NLVPMVATV", "LLWNGPMAV"}
     assert not set(external["cdr3_canon"]) & {"CASSYYYYYYYYF", "CASSFFFFFFFFF"}
+    # Internal (Rev 1.5): the receptor axis is just as strict, so the two receptors the model
+    # developed on are confined to Training, while an exposed *epitope* may still be Internal
+    assert not set(internal["cdr3_canon"]) & {"CASSYYYYYYYYF", "CASSFFFFFFFFF"}
+    exposed_receptors = positives[positives["cdr3_canon"].isin(
+        {"CASSYYYYYYYYF", "CASSFFFFFFFFF"})]
+    assert len(exposed_receptors) == 2 and set(exposed_receptors["split"]) == {"train"}
 
     # donor-only receptors are allocated and do not leak across splits
     donor_only = sp.donors[sp.donors["donor_only"]]
     assert len(donor_only) == len(DONOR_ROWS)
     assert donor_only["split"].isin(SPLITS).all()
     assert sp.donors.groupby("atomic_group_id")["split"].nunique().eq(1).all()
-    assert not set(sp.donors.loc[sp.donors["split"] == "external_test", "cdr3_canon"]) \
-        & {"CASSYYYYYYYYF", "CASSFFFFFFFFF"}
+    for split in ("internal_test", "external_test"):
+        assert not set(sp.donors.loc[sp.donors["split"] == split, "cdr3_canon"]) \
+            & {"CASSYYYYYYYYF", "CASSFFFFFFFFF"}
 
     # the oversized component is reported as it is, in one split, with nothing dropped
     groups = sp.isolation_report["atomic_groups"]
@@ -82,10 +91,36 @@ def test_split(mini):
     assert sp.feasibility["negative_sampling_precheck"]["satisfied"]
 
 
+def test_split_ratios(mini):
+    """§11 Split 比例 (Rev 1.5): changing only `target_ratios` does not change any
+    feasibility conclusion. The same corpus is split legally under every ratio, an oversized
+    indivisible unit is never forced in to reach one, and what was achieved is disclosed."""
+    write_corpus(mini, [
+        row("CASSLAPGATNEKLFF", "GILGFVFTL"), row("CASSWWWWWWWWF", "GILGFVFTL"),
+        row("CASSPDRGEQYF", "GILGFVFTL"), row("CASSYYYYYYYYF", "NLVPMVATV"),
+        row("CASSTTTTTTTTF", "NLVPMVATV"), row("CASSFFFFFFFFF", "LLWNGPMAV"),
+    ])
+    achieved = {}
+    for ratios in ((0.6, 0.2, 0.2), (0.3, 0.3, 0.4), (0.8, 0.1, 0.1), (0.9, 0.1, 0.1)):
+        edit_yaml(mini / "config.yaml", lambda d, r=ratios: d["split"].update(
+            target_ratios=dict(zip(SPLITS, r))))
+        sp = planned(mini)
+        counts = sp.positives["split"].value_counts()
+        assert all(counts.get(split, 0) >= 1 for split in SPLITS), ratios
+        assert sp.feasibility["negative_sampling_precheck"]["satisfied"]
+        report = sp.isolation_report["ratios"]
+        assert set(report["target"]) == set(SPLITS) and set(report["achieved"]) == set(SPLITS)
+        assert sum(report["achieved"].values()) == pytest.approx(1.0, abs=5e-4)
+        achieved[ratios] = report["achieved"]
+    # a [P] preference still has an effect: the ratios are not all answered identically
+    assert len({tuple(sorted(a.items())) for a in achieved.values()}) > 1
+
+
 def test_feasibility_stage2_global(mini):
     """§11 Feasibility (Stage 2 global): a falsified necessary condition gives
     `split_proven_infeasible` with its evidence; a search that merely ran out gives
-    `split_search_exhausted`, whose diagnosis contains no claim of proven infeasibility."""
+    `split_search_exhausted`, whose diagnosis contains no claim of proven infeasibility.
+    Rev 1.5: both verdicts carry the §5.3 component diagnostics."""
     # proven: each epitope sits in one Atomic Group, so none can be seen in Training and
     # appear in Internal at once (N2)
     write_corpus(mini, [row("CASSLAPGATNEKLFF", "GILGFVFTL"),
@@ -113,6 +148,13 @@ def test_feasibility_stage2_global(mini):
                       "no legal split exists", "impossible", "cannot be split"):
         assert forbidden not in text
     assert "not a result about whether a legal split exists" in unproven.evidence["summary"]
+
+    # Rev 1.5: the §5.3 diagnostics are owed by both verdicts, not only the proven one
+    for error in (proven, unproven):
+        assert error.evidence["atomic_groups"]["size_distribution"]
+        assert error.evidence["atomic_groups"]["largest"]["size"] > 0
+        assert error.evidence["placement_units"]["count"] > 0
+        assert "atomic_groups_confined_to_training" in error.evidence
 
 
 def test_a_feasible_run_reports_all_six_necessary_conditions(mini):

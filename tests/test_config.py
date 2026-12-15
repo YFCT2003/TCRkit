@@ -72,7 +72,6 @@ def test_target_mhc_class_not_configurable(mini, value):
         ("task", "cdr3_length_range"),
         ("isolation", "cdr3", "min_allowed_distance"),
         ("split", "target_ratios"),
-        ("split", "minimum_sizes", "min_distinct_epitopes_per_split"),
         ("resources", "ipd_imgt_hla_release"),
     ],
 )
@@ -87,6 +86,36 @@ def test_user_defined_key_has_no_default(mini, path):
     edit_yaml(mini / "config.yaml", drop)
     with pytest.raises(ConfigError, match=r"\.".join(path)):
         load_config(mini / "config.yaml")
+
+
+@pytest.mark.parametrize("drop", ["minimum_sizes", "min_positives_per_split",
+                                  "min_distinct_epitopes_per_split"])
+def test_minimum_sizes_is_optional_with_the_declared_defaults(mini, drop):
+    """§9 (Rev 1.5): `split.minimum_sizes` is the one [H] item with defaults - 100 positives
+    per split and no epitope lower bound. A whole section or a single key may be omitted."""
+    if drop == "minimum_sizes":
+        edit_yaml(mini / "config.yaml", lambda d: d["split"].pop("minimum_sizes"))
+    else:
+        edit_yaml(mini / "config.yaml", lambda d: d["split"]["minimum_sizes"].pop(drop))
+    minimums = load_config(mini / "config.yaml").split.minimum_sizes
+    if drop == "min_positives_per_split":
+        assert minimums.min_positives_per_split == 100
+    elif drop == "min_distinct_epitopes_per_split":
+        assert minimums.min_distinct_epitopes_per_split is None
+    else:
+        assert (minimums.min_positives_per_split,
+                minimums.min_distinct_epitopes_per_split) == (100, None)
+
+
+def test_an_explicit_minimum_is_indistinguishable_from_the_default(mini, tmp_path):
+    """§9 [H] (Rev 1.5): the default must relax nothing - a resolved config in which the
+    section was omitted echoes exactly what writing the same values by hand produces."""
+    edit_yaml(mini / "config.yaml", lambda d: d["split"].pop("minimum_sizes"))
+    omitted = resolved_config(load_config(mini / "config.yaml"))
+    edit_yaml(mini / "config.yaml", lambda d: d["split"].update(
+        minimum_sizes={"min_positives_per_split": 100,
+                       "min_distinct_epitopes_per_split": None}))
+    assert resolved_config(load_config(mini / "config.yaml")) == omitted
 
 
 def test_null_cdr3_length_range_means_no_filter(mini):

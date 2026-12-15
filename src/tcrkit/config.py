@@ -82,13 +82,18 @@ class TargetRatios(StrictModel):
 
 
 class MinimumSizes(StrictModel):
-    min_positives_per_split: NonNegativeInt
-    min_distinct_epitopes_per_split: NonNegativeInt | None
+    """§9 (Rev 1.5): the one [H] configuration item with defaults. A user may override either
+    key with any non-negative integer, a lower value for a small fixture included; an omitted
+    key takes the default and is indistinguishable in the products from the same value given
+    explicitly, so the default relaxes nothing."""
+
+    min_positives_per_split: NonNegativeInt = 100   # deduplicated eligible positives
+    min_distinct_epitopes_per_split: NonNegativeInt | None = None
 
 
 class Split(StrictModel):
     target_ratios: TargetRatios
-    minimum_sizes: MinimumSizes
+    minimum_sizes: MinimumSizes = MinimumSizes()
 
 
 class Random(StrictModel):

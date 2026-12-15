@@ -23,6 +23,17 @@ Structure of the problem:
   Atomic Group holding positives of two epitopes cannot be torn apart, those epitopes' sides
   are linked as well. The closure of both relations is a *placement unit*: wholly External,
   or wholly not. Units are what the search chooses between.
+- The reference history binds the two test splits asymmetrically (Rev 1.5, §5.1). On the
+  receptor axis both are strict: a CDR3beta the verified reference developed on - donor-only
+  ones included - may appear in neither Internal nor External, and because its Atomic Group
+  is indivisible the whole group is confined to Training. On the peptide axis only External
+  is strict: Internal's epitopes may have been seen by reference models, which is what keeps
+  Internal's epitope diversity, and that single-axis guarantee is declared as §12 L18.
+- `target_ratios` is a [P] preference and never an implicit minimum (§5.3 Rev 1.5): the
+  construction skips a unit whose placement would leave another split unable to meet a hard
+  minimum, and stops filling a split once its minimums are met and nothing left would bring
+  it closer to its share. Changing only the ratios can therefore change which legal split is
+  committed, never whether one is found.
 
 Determinism (§9): every traversal is in canonical-identity lexicographic order, and the
 `split_seed` sub-seed derived here only permutes the order in which already-eligible units
@@ -91,6 +102,22 @@ class Infeasible(Exception):
 
 
 @dataclass(frozen=True)
+class _Structure:
+    """What the Hard Edge graph and the reference history make of this corpus (§5.3).
+
+    Computed once from the eligible positives and read by both the necessary conditions and
+    the search, which ask the same questions of it - what can go where, and how much is left
+    if something does.
+    """
+
+    units: dict[str, dict]                      # placement unit id -> groups, epitopes, size
+    exposed_groups: set[str]                    # Atomic Groups confined to Training (§5.1)
+    internal_epitopes: set[str]                 # epitopes that can appear in Internal at all
+    by_epitope: dict[str, dict[str, int]]       # epitope -> Atomic Group -> positive count
+    group_positives: dict[str, int]             # Atomic Group -> positive count
+
+
+@dataclass(frozen=True)
 class Split:
     """The frozen Stage 2 product. Downstream stages read it and never rewrite it (§5.4.2)."""
 
@@ -121,9 +148,24 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
         "epitope": exposed_candidates(cur.exposure, "near_epitope", models=verified),
     }
 
-    units = _placement_units(positives, group_of, blocked, k_epitope)
+    # A receptor the verified reference developed on confines its whole Atomic Group to
+    # Training, because the group is indivisible and neither test split may hold it
+    # (Rev 1.5, §5.1). Donor-only receptors are in `group_of` too, so they are covered here.
+    exposed_groups = {group_of[seq] for seq in blocked["cdr3"] if seq in group_of}
+
+    by_epitope = _by_epitope(positives)
+    structure = _Structure(
+        units=_placement_units(positives, group_of, blocked, exposed_groups, k_epitope),
+        exposed_groups=exposed_groups,
+        internal_epitopes=_internal_epitopes(by_epitope, exposed_groups),
+        by_epitope=by_epitope,
+        group_positives={group: int(n) for group, n
+                         in positives.groupby("atomic_group_id").size().items()},
+    )
     minimums = cfg.split.minimum_sizes
-    conditions = _necessary_conditions(positives, donors, units, cur.pkb, minimums)
+    conditions = _necessary_conditions(positives, donors, cur.pkb, minimums, structure)
+    # §5.3 [H] (Rev 1.5): both verdicts below carry the same component diagnostics; only
+    # their guarantee level differs (§5.4.1).
     falsified = [c for c in conditions if c["falsified"]]
     if falsified:
         raise Infeasible(PROVEN_INFEASIBLE, {
@@ -132,15 +174,17 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
             "falsified_conditions": falsified,
             "necessary_conditions": conditions,
             "guarantee": "proven: a hard constraint of §5.1/§5.3/§5.4.2 cannot be satisfied",
+            **_diagnostics(positives, donors, group_of, structure),
         })
 
-    assignment, search = _search(cfg, positives, donors, units, cur.pkb, blocked,
+    assignment, search = _search(cfg, positives, donors, cur.pkb, blocked, structure,
                                  k_cdr3, k_epitope)
     if assignment is None:
         raise Infeasible(SEARCH_EXHAUSTED, {
             "summary": EXHAUSTED_DIAGNOSIS,
             "necessary_conditions": conditions,
             "guarantee": "not proven: the declared search found no legal split",
+            **_diagnostics(positives, donors, group_of, structure),
             **search,
         })
 
@@ -160,7 +204,8 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
         groups=pd.DataFrame({"cdr3_canon": sorted(group_of), "atomic_group_id":
                              [group_of[c] for c in sorted(group_of)]}),
         feasibility=feasibility,
-        isolation_report=_isolation_report(positives, donors, group_of, k_cdr3, k_epitope),
+        isolation_report=_isolation_report(positives, donors, group_of, cfg.split.target_ratios,
+                                           k_cdr3, k_epitope),
     )
 
 
@@ -227,13 +272,15 @@ def _components(nodes: list[str], edges: set[tuple[str, str]]) -> dict[str, str]
 
 
 def _placement_units(positives: pd.DataFrame, group_of: dict[str, str],
-                     blocked: dict[str, set], k_epitope: int) -> dict[str, dict]:
+                     blocked: dict[str, set], exposed_groups: set[str],
+                     k_epitope: int) -> dict[str, dict]:
     """Unit id -> the groups, epitopes and positive count that must share a side.
 
     Epitopes within `k_epitope` of each other cannot be on opposite sides of the Training /
     External boundary, and an Atomic Group holding two epitopes' positives ties those
     epitopes together as well. The closure is what the search assigns. `external_eligible`
-    records whether the reference history already forbids this unit from External.
+    records whether the reference history already forbids this unit from External - on either
+    axis, since External is strict about both the receptor and the peptide (§5.1).
     """
     epitopes = sorted(set(positives["epitope_canon"]))
     blocks = _components(epitopes, {pair for pair in neighbor_pairs(epitopes, k_epitope)})
@@ -245,10 +292,6 @@ def _placement_units(positives: pd.DataFrame, group_of: dict[str, str],
               for a, b in zip(sorted(found), sorted(found)[1:])}
     unit_of_block = _components(sorted(set(blocks.values())), linked)
 
-    cdr3_of_group: defaultdict[str, set[str]] = defaultdict(set)
-    for seq, group in group_of.items():
-        cdr3_of_group[group].add(seq)
-
     units: dict[str, dict] = {}
     for group, found in sorted(group_blocks.items()):
         unit = unit_of_block[sorted(found)[0]]
@@ -259,22 +302,34 @@ def _placement_units(positives: pd.DataFrame, group_of: dict[str, str],
         data["epitopes"] = set(rows["epitope_canon"])
         data["positives"] = int(len(rows))
         exposed_epitopes = data["epitopes"] & blocked["epitope"]
-        exposed_cdr3 = {seq for group in data["groups"] for seq in cdr3_of_group[group]
-                        } & blocked["cdr3"]
-        data["external_eligible"] = not exposed_epitopes and not exposed_cdr3
+        exposed = data["groups"] & exposed_groups
+        data["external_eligible"] = not exposed_epitopes and not exposed
         data["external_blocked_by"] = {
             "epitope_exposed_in_reference_development": sorted(exposed_epitopes),
-            "cdr3_exposed_in_reference_development": sorted(exposed_cdr3),
+            "atomic_groups_with_an_exposed_cdr3": sorted(exposed),
         }
     return units
+
+
+def _internal_epitopes(by_epitope: dict[str, dict[str, int]],
+                       exposed_groups: set[str]) -> set[str]:
+    """The epitopes that can appear in Internal at all (§5.1, Rev 1.5).
+
+    Internal's epitope must also appear in Training, so the epitope needs positives in at
+    least two Atomic Groups - one group cannot be in both splits (§5.3) - and at least one of
+    them must be free to move to Internal, which a group holding a reference-exposed CDR3beta
+    is not. This is an upper bound on Internal's epitopes, which is what the necessary
+    conditions and the construction's guards both need.
+    """
+    return {epitope for epitope, groups in by_epitope.items()
+            if len(groups) >= 2 and set(groups) - exposed_groups}
 
 
 # --- necessary conditions N1-N6 (§5.4.1) ------------------------------------------------
 
 
-def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame,
-                          units: dict[str, dict], pkb: Pkb,
-                          minimums) -> list[dict]:
+def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb, minimums,
+                          structure: _Structure) -> list[dict]:
     """N1-N6 of §5.4.1, each decided on its own and each carrying locatable evidence.
 
     These are pruning before the search, not a post-mortem: a falsified one ends the run as
@@ -283,26 +338,28 @@ def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame,
     ceiling, so no condition below reads it. The sole hard size constraint is the lower
     bound in `split.minimum_sizes` (§5.4.1).
 
-    Where a minimum is zero the corresponding split may legitimately stay empty, and an
-    empty candidate set then violates no hard constraint; such a condition is reported as
-    not falsified, because `split_proven_infeasible` may only rest on a hard constraint.
+    Both minimums are read, and either one being positive is enough to make a split's
+    candidate set matter: with `min_positives_per_split = 0` and
+    `min_distinct_epitopes_per_split = 1` an empty Internal still breaks a hard constraint
+    (§5.4.1 Rev 1.5). Only where *both* are zero may a split legitimately stay empty, and an
+    empty candidate set then violates no hard constraint; such a condition is reported as not
+    falsified, because `split_proven_infeasible` may only rest on a hard constraint.
     """
     min_positives = minimums.min_positives_per_split
     min_epitopes = minimums.min_distinct_epitopes_per_split or 0
+    required = bool(min_positives or min_epitopes)
 
+    units, internal_epitopes = structure.units, structure.internal_epitopes
     external_epitopes = {e for unit in units.values() if unit["external_eligible"]
                          for e in unit["epitopes"]}
-    # An Internal epitope must also appear in Training, so it needs positives in at least
-    # two Atomic Groups: one group cannot be in both splits (§5.1, §5.3).
-    groups_per_epitope = positives.groupby("epitope_canon")["atomic_group_id"].nunique()
-    internal_epitopes = set(groups_per_epitope[groups_per_epitope >= 2].index)
+    groups_per_epitope = {e: len(groups) for e, groups in structure.by_epitope.items()}
     all_donors = set(donors["cdr3_canon"])
 
     conditions = [
         _condition(
             "N1", "External's candidate epitope set is empty or below "
                   "`min_distinct_epitopes_per_split`",
-            falsified=bool(min_positives or min_epitopes)
+            falsified=required
             and (not external_epitopes or len(external_epitopes) < min_epitopes),
             evidence={"candidate_epitopes": sorted(external_epitopes),
                       "min_distinct_epitopes_per_split": min_epitopes,
@@ -312,12 +369,17 @@ def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame,
                           if not data["external_eligible"]}},
         ),
         _condition(
-            "N2", "Internal's candidate epitope set is empty: no epitope of Training can "
-                  "also appear in Internal",
-            falsified=bool(min_positives) and not internal_epitopes,
+            "N2", "Internal's candidate epitope set is empty or below "
+                  "`min_distinct_epitopes_per_split`: too few epitopes can appear in "
+                  "Training and in Internal at once",
+            falsified=required
+            and (not internal_epitopes or len(internal_epitopes) < min_epitopes),
             evidence={"candidate_epitopes": sorted(internal_epitopes),
+                      "min_distinct_epitopes_per_split": min_epitopes,
                       "groups_per_epitope": {e: int(n) for e, n in
-                                             sorted(groups_per_epitope.items())}},
+                                             sorted(groups_per_epitope.items())},
+                      "atomic_groups_barred_from_internal_by_reference_exposure":
+                          sorted(structure.exposed_groups)},
         ),
         _condition(
             "N3", "fewer eligible positives than the sum of the splits' "
@@ -327,9 +389,9 @@ def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame,
                       "required": min_positives * len(SPLITS)},
         ),
     ]
-    conditions.append(_n4(positives, units, internal_epitopes, min_positives, min_epitopes,
+    conditions.append(_n4(positives, structure, min_positives, min_epitopes,
                           external_epitopes))
-    conditions.append(_n5(positives, units, internal_epitopes, min_positives))
+    conditions.append(_n5(positives, structure, min_positives, min_epitopes))
     conditions.append(_n6(positives, all_donors, pkb))
     return conditions
 
@@ -346,43 +408,95 @@ def _external_capacity(units: dict[str, dict], without: set[str]) -> tuple[int, 
     return sum(u["positives"] for u in usable), {e for u in usable for e in u["epitopes"]}
 
 
-def _internal_capacity(positives: pd.DataFrame, internal_epitopes: set[str],
-                       without: set[str]) -> int:
-    """An upper bound on what Internal can still hold without the named groups.
+def _by_epitope(positives: pd.DataFrame) -> dict[str, dict[str, int]]:
+    """Epitope -> its Atomic Groups and how many positives each of them holds.
 
-    Only positives whose epitope can be seen in Training at all are counted, and for each
-    such epitope one group has to stay in Training; the smallest of them is the least that
-    can be left behind, so deducting it keeps this an upper bound - which is what a
-    necessary condition needs to stay sound.
+    Built once, in canonical order. The capacity bound below is recomputed for many
+    candidate group sets - once per Atomic Group in N4 and N5, and once per remaining unit in
+    every step of the construction - so it reads this mapping rather than the frame.
     """
-    rows = positives[positives["epitope_canon"].isin(internal_epitopes)
-                     & ~positives["atomic_group_id"].isin(without)]
-    capacity = 0
-    for _epitope, group in rows.groupby("epitope_canon"):
-        per_group = group.groupby("atomic_group_id").size()
-        if len(per_group) < 2:
-            continue  # its only remaining group must stay in Training
-        capacity += int(per_group.sum() - per_group.min())
-    return capacity
+    counts = positives.groupby(["epitope_canon", "atomic_group_id"]).size()
+    found: defaultdict[str, dict[str, int]] = defaultdict(dict)
+    for (epitope, group), n in counts.items():
+        found[epitope][group] = int(n)
+    return dict(found)
 
 
-def _n4(positives: pd.DataFrame, units: dict[str, dict], internal_epitopes: set[str],
-        min_positives: int, min_epitopes: int, external_epitopes: set[str]) -> dict:
+def _internal_capacity(by_epitope: dict[str, dict[str, int]], internal_epitopes: set[str],
+                       exposed_groups: set[str],
+                       without: set[str]) -> tuple[int, set[str]]:
+    """An upper bound on the positives and epitopes Internal can hold without those groups.
+
+    Only positives whose epitope can be seen in Training at all are counted, and of those
+    only the groups free to move - a group holding a reference-exposed CDR3beta is confined
+    to Training (Rev 1.5, §5.1). For each epitope one group has to stay in Training: where
+    some group is already confined there that one serves, and otherwise the smallest movable
+    group is the least that can be left behind. Deducting it keeps this an upper bound, which
+    is what a necessary condition needs to stay sound.
+    """
+    capacity, epitopes = 0, set()
+    for epitope in sorted(internal_epitopes):
+        present = {g: n for g, n in by_epitope.get(epitope, {}).items() if g not in without}
+        movable = {g: n for g, n in present.items() if g not in exposed_groups}
+        if not movable:
+            continue
+        usable = sum(movable.values())
+        if len(movable) == len(present):        # nothing is confined, so one has to stay
+            usable -= min(movable.values())
+        if usable > 0:
+            capacity += usable
+            epitopes.add(epitope)
+    return capacity, epitopes
+
+
+def _capacity(structure: _Structure, without: set[str] = frozenset(),
+              confined: set[str] = frozenset()) -> tuple[int, set[str]]:
+    """`_internal_capacity` over this corpus' structure.
+
+    The two ways of taking a group away from Internal are *not* interchangeable:
+
+    - `without` - the group left the corpus for External, anchor and all;
+    - `confined` - the group stays in Training, so Internal cannot use it, but it still
+      serves as its epitope's Training anchor.
+
+    Passing a Training-confined group as `without` would delete the anchor it provides and
+    understate Internal's capacity; in a necessary condition that is a false proof (§5.4.1).
+    """
+    return _internal_capacity(structure.by_epitope, structure.internal_epitopes,
+                              structure.exposed_groups | confined, without)
+
+
+def _n4(positives: pd.DataFrame, structure: _Structure, min_positives: int,
+        min_epitopes: int, external_epitopes: set[str]) -> dict:
     """N4: one Atomic Group demanded by two mutually exclusive split conditions.
 
     A group whose removal puts both External and Internal below their minimums is required
     by both; its epitopes would have to be unseen (External) and seen in Training (Internal)
     at once, which no assignment satisfies (§5.1, §5.3).
+
+    Soundness: both capacities are upper bounds. `_external_capacity` sums every
+    external-eligible unit that does not hold the group, and every legal External is a union
+    of such units; `_internal_capacity` likewise bounds Internal from above while ignoring
+    External's own demands. So "capacity without g < minimum" really does mean every legal
+    split holds g in that split, and two such demands cannot both be met. Both minimums are
+    tested on both sides, so a group demanded only through the epitope minimum is caught too.
+
+    Internal's side is read with `without`, not `confined`, and that is sound only because
+    the conjunction is taken: a group reaches it having been shown to be demanded by
+    External, so in every legal split it *is* in External - gone from Internal's corpus
+    along with the Training anchor it would otherwise have provided. N5, where the group is
+    forced the other way, must therefore read it the other way (see there).
     """
     demanded = []
     if min_positives or min_epitopes:
-        for group in sorted(set(positives["atomic_group_id"])):
+        for group in sorted(structure.group_positives):
             without = {group}
-            ext_positives, ext_epitopes = _external_capacity(units, without)
+            ext_positives, ext_epitopes = _external_capacity(structure.units, without)
+            int_positives, int_epitopes = _capacity(structure, without)
             short_external = (ext_positives < min_positives
                               or len(ext_epitopes) < min_epitopes)
-            short_internal = _internal_capacity(positives, internal_epitopes, without) \
-                < min_positives
+            short_internal = (int_positives < min_positives
+                              or len(int_epitopes) < min_epitopes)
             if short_external and short_internal:
                 demanded.append({
                     "atomic_group_id": group,
@@ -390,8 +504,8 @@ def _n4(positives: pd.DataFrame, units: dict[str, dict], internal_epitopes: set[
                                                         "epitope_canon"])),
                     "external_positives_without_it": ext_positives,
                     "external_epitopes_without_it": sorted(ext_epitopes),
-                    "internal_positives_without_it":
-                        _internal_capacity(positives, internal_epitopes, without),
+                    "internal_positives_without_it": int_positives,
+                    "internal_epitopes_without_it": sorted(int_epitopes),
                 })
     return _condition(
         "N4", "an Atomic Group is required by both External (epitope unseen) and Internal "
@@ -399,43 +513,58 @@ def _n4(positives: pd.DataFrame, units: dict[str, dict], internal_epitopes: set[
         falsified=bool(demanded),
         evidence={"groups_demanded_by_both": demanded,
                   "min_positives_per_split": min_positives,
+                  "min_distinct_epitopes_per_split": min_epitopes,
                   "external_candidate_epitopes": sorted(external_epitopes)},
     )
 
 
-def _n5(positives: pd.DataFrame, units: dict[str, dict], internal_epitopes: set[str],
-        min_positives: int) -> dict:
+def _n5(positives: pd.DataFrame, structure: _Structure, min_positives: int,
+        min_epitopes: int) -> dict:
     """N5: a group forced wholly into one split leaves the others below their minimums.
 
-    A group the reference history bars from External, and whose epitopes appear in no other
-    group - so it cannot be Internal either, which needs its epitope in Training as well -
-    is forced into Training. If the positives left over cannot fill the other two splits,
-    no assignment exists (§5.3, `minimum_sizes`).
+    A group is forced into Training when the reference history bars it from External and it
+    cannot serve Internal either - because its own CDR3beta is reference-exposed (Rev 1.5),
+    or because its epitopes appear in no other group and so cannot stay seen in Training. If
+    what is left cannot fill the other two splits, no assignment exists (§5.3,
+    `minimum_sizes`).
+
+    The group is forced into *Training*, which is why the two capacities take it away in
+    different ways: External loses its whole unit (`without`), while for Internal the group
+    is merely `confined` - unusable itself, but still its epitope's Training anchor, so the
+    other groups of that epitope remain free to move to Internal. Taking it away from
+    Internal as if it were gone would understate the capacity and prove an infeasibility
+    that is not there (§5.4.1 [H]).
     """
     forced = []
-    if min_positives:
-        blocked_groups = {g for u in units.values() if not u["external_eligible"]
+    if min_positives or min_epitopes:
+        blocked_groups = {g for u in structure.units.values() if not u["external_eligible"]
                           for g in u["groups"]}
         for group in sorted(blocked_groups):
             epitopes = set(positives.loc[positives["atomic_group_id"] == group,
                                          "epitope_canon"])
-            if epitopes & internal_epitopes:
+            if (group not in structure.exposed_groups
+                    and epitopes & structure.internal_epitopes):
                 continue  # it could still serve Internal; nothing forces it to Training
-            without = {group}
-            ext_positives, _ = _external_capacity(units, without)
-            int_positives = _internal_capacity(positives, internal_epitopes, without)
-            if ext_positives < min_positives or int_positives < min_positives:
+            ext_positives, ext_epitopes = _external_capacity(structure.units, {group})
+            int_positives, int_epitopes = _capacity(structure, confined={group})
+            if (ext_positives < min_positives or len(ext_epitopes) < min_epitopes
+                    or int_positives < min_positives or len(int_epitopes) < min_epitopes):
                 forced.append({
                     "atomic_group_id": group,
                     "forced_into": "train",
                     "epitopes": sorted(epitopes),
+                    "cdr3_exposed_in_reference_development":
+                        group in structure.exposed_groups,
                     "external_positives_without_it": ext_positives,
-                    "internal_positives_without_it": int_positives,
+                    "external_epitopes_without_it": sorted(ext_epitopes),
+                    "internal_positives_with_it_confined_to_training": int_positives,
+                    "internal_epitopes_with_it_confined_to_training": sorted(int_epitopes),
                     "min_positives_per_split": min_positives,
+                    "min_distinct_epitopes_per_split": min_epitopes,
                 })
     return _condition(
         "N5", "an Atomic Group must belong to one split as a whole, and the remaining "
-              "candidates cannot satisfy the other splits' `min_positives_per_split`",
+              "candidates cannot satisfy the other splits' `minimum_sizes`",
         falsified=bool(forced),
         evidence={"forced_groups": forced},
     )
@@ -462,8 +591,8 @@ def _n6(positives: pd.DataFrame, all_donors: set[str], pkb: Pkb) -> dict:
 # --- the search (§5.4.1) -----------------------------------------------------------------
 
 
-def _search(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
-            units: dict[str, dict], pkb: Pkb, blocked: dict[str, set],
+def _search(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb,
+            blocked: dict[str, set], structure: _Structure,
             k_cdr3: int, k_epitope: int) -> tuple[dict[str, str] | None, dict]:
     """Deterministic greedy construction with a bounded number of restarts (§5.4.1, §9).
 
@@ -477,7 +606,7 @@ def _search(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
     tried = 0
     best = None
     for attempt in range(MAX_SPLIT_ATTEMPTS):
-        assignment = _greedy(cfg, positives, donors, units, pkb, blocked, seed, attempt)
+        assignment = _greedy(cfg, positives, donors, pkb, structure, seed, attempt)
         signature = tuple(sorted(assignment.items()))
         if signature in seen:
             continue
@@ -488,7 +617,7 @@ def _search(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
         if not violations:
             return assignment, {
                 "attempts": tried,
-                "scope": _scope(units),
+                "scope": _scope(structure.units),
                 "stop_reason": "a legal split was found and validated",
             }
         shortfall = sum(v.get("shortfall", 0) for v in violations)
@@ -503,7 +632,7 @@ def _search(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
             f"candidate assignment, so the search stopped at {tried}")
     return None, {
         "attempts": tried,
-        "scope": _scope(units),
+        "scope": _scope(structure.units),
         "stop_reason": stop,
         "closest_attempt": best[1] if best else None,
     }
@@ -523,6 +652,12 @@ def _scope(units: dict[str, dict]) -> dict:
         "never_varied": ["isolation thresholds", "Atomic Group membership",
                          "eligibility decisions", "the reference history",
                          "the §5.4.2 precheck"],
+        # §5.3 [H] (Rev 1.5): the ratio target is never an implicit minimum, so the
+        # construction may skip and stop rather than be forced past a hard constraint.
+        "guards": ["a unit whose placement would leave Training or Internal unable to meet a "
+                   "hard minimum is skipped, not taken",
+                   "filling stops once a split's hard minimums are met and nothing left "
+                   "would bring it closer to its `target_ratios` share"],
     }
 
 
@@ -531,23 +666,66 @@ def _subseed(split_seed: int) -> str:
     return hashlib.sha256(f"stage2:{split_seed}".encode("utf-8")).hexdigest()
 
 
-def _order(keys: list[str], seed: str, attempt: int) -> list[str]:
-    """Canonical order on attempt 0, a seeded permutation of it afterwards ([P] only)."""
+def _rank(keys: list[str], seed: str, attempt: int) -> dict[str, int]:
+    """Key -> its position: canonical order on attempt 0, a seeded permutation of it
+    afterwards ([P] only). This is the tie-break the restarts vary, and the only thing they
+    vary: eligibility and every guard below are identical in every attempt (§9)."""
     if attempt == 0:
-        return sorted(keys)
-    return sorted(keys, key=lambda key: hashlib.sha256(
-        f"{seed}:{attempt}:{key}".encode("utf-8")).hexdigest())
+        order = sorted(keys)
+    else:
+        order = sorted(keys, key=lambda key: hashlib.sha256(
+            f"{seed}:{attempt}:{key}".encode("utf-8")).hexdigest())
+    return {key: i for i, key in enumerate(order)}
 
 
-def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
-            units: dict[str, dict], pkb: Pkb, blocked: dict[str, set],
-            seed: str, attempt: int) -> dict[str, str]:
+def _choose(options: dict[str, tuple[int, set[str]]], count: int, epitopes: set[str],
+            wanted: float, min_positives: int, min_epitopes: int,
+            rank: dict[str, int], contested: set[str] = frozenset()) -> str | None:
+    """The next candidate this split should take, or None when it should stop filling.
+
+    Hard minimums first (§5.3 priority 2): while either is unmet, the best remaining option
+    is taken whatever the ratio says - a [P] target may never stop a split below a hard
+    minimum. Once both are met, the choice is whichever option brings the split closest to
+    its `target_ratios` share, and filling stops as soon as nothing left would bring it
+    closer. That stop is what keeps an oversized indivisible unit from being forced in just
+    to reach a ratio (§5.3 [H] Rev 1.5).
+
+    `contested` names the options the *other* test split could also use. They lose exact
+    ties only - never a comparison the ratio target decides - which is the [P] preference of
+    §5.3 Rev 1.5: where two placements satisfy every hard constraint and the other goals are
+    equal, a contested group is left to Internal.
+    """
+    if not options:
+        return None
+
+    def key(item: tuple[str, tuple[int, set[str]]]) -> tuple:
+        name, (size, found) = item
+        # How much of the hard minimums this option would still leave open. It comes first,
+        # so while a minimum is unmet the choice closes the gap rather than chasing the
+        # ratio - which matters whenever the target share is below the minimum, where the
+        # ratio distance alone would pick the smallest option and crawl there one unit at a
+        # time, narrowing what `_rest_is_viable` still allows on the way (§5.3).
+        shortfall = (max(0, min_positives - count - size)
+                     + max(0, min_epitopes - len(epitopes | found)))
+        return (shortfall, abs(count + size - wanted), name in contested, rank[name])
+
+    name, (size, _found) = min(options.items(), key=key)
+    met = count >= min_positives and len(epitopes) >= min_epitopes
+    if met and abs(count + size - wanted) >= abs(count - wanted):
+        return None
+    return name
+
+
+def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb,
+            structure: _Structure, seed: str, attempt: int) -> dict[str, str]:
     """One candidate assignment: Atomic Group id -> split.
 
-    External is filled first because it is the most constrained side, then Internal from the
-    groups whose epitope still has a Training positive, then everything else is Training.
-    Donor-only groups are placed last, where the §5.4.2 count needs them most. Minimum sizes
-    come before the ratio target, which is a preference and never a ceiling (§5.3, §5.4.1).
+    External is filled first because its candidate eligibility is the strictest, so its
+    scarcity is settled before anything else competes for the same groups; then Internal
+    takes groups whose epitope still has a Training positive, and everything left is
+    Training. Donor-only groups are placed last, where the §5.4.2 count needs them most.
+    Minimum sizes come before the ratio target, which is a preference and never a ceiling
+    (§5.3, §5.4.1).
     """
     minimums = cfg.split.minimum_sizes
     min_positives = minimums.min_positives_per_split
@@ -556,73 +734,118 @@ def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
     total = len(positives)
     share = ratios.train + ratios.internal_test + ratios.external_test
 
-    def satisfied(count: int, epitopes: set, wanted: float) -> bool:
-        """Whether this split may stop taking more. The hard minimums come first and the
-        ratio target only afterwards: `target_ratios` is a [P] preference and is never a
-        size ceiling, so it may not stop a split below a minimum (§5.3, §5.4.1)."""
-        return count >= min_positives and len(epitopes) >= min_epitopes and count >= wanted
-
+    units, exposed_groups = structure.units, structure.exposed_groups
     assignment: dict[str, str] = {}
-    external_positives, external_epitopes = 0, set()
-    wanted_external = total * ratios.external_test / share
-    for unit in _order([u for u, d in units.items() if d["external_eligible"]], seed, attempt):
-        data = units[unit]
-        if satisfied(external_positives, external_epitopes, wanted_external):
-            break
-        for group in sorted(data["groups"]):
-            assignment[group] = "external_test"
-        external_positives += data["positives"]
-        external_epitopes |= data["epitopes"]
 
+    # --- External -------------------------------------------------------------------
+    eligible = {u: d for u, d in units.items() if d["external_eligible"]}
+    # a unit holding an epitope Internal could use is contested: on an exact tie it is left
+    # to Internal, whose own candidates are what External's placement takes away (§5.3 [P])
+    contested = {u for u, d in eligible.items()
+                 if d["epitopes"] & structure.internal_epitopes}
+    rank = _rank(list(eligible), seed, attempt)
+    wanted = total * ratios.external_test / share
+    chosen: set[str] = set()                     # the units going to External
+    taken: set[str] = set()                      # and the Atomic Groups they hold
+    count, epitopes = 0, set()
+    while True:
+        # A unit whose placement would leave Training and Internal unable to meet a hard
+        # minimum is skipped: no legal split holds it in External, so skipping it discards
+        # no candidate - and the search is never stopped by a [P] target (§5.3 Rev 1.5).
+        options = {
+            unit: (data["positives"], data["epitopes"])
+            for unit, data in eligible.items()
+            if unit not in chosen
+            and _rest_is_viable(structure, taken | data["groups"],
+                                min_positives, min_epitopes)
+        }
+        pick = _choose(options, count, epitopes, wanted, min_positives, min_epitopes, rank,
+                       contested)
+        if pick is None:
+            break
+        chosen.add(pick)
+        taken |= eligible[pick]["groups"]
+        count += eligible[pick]["positives"]
+        epitopes |= eligible[pick]["epitopes"]
+    for group in sorted(taken):
+        assignment[group] = "external_test"
+
+    # --- Internal -------------------------------------------------------------------
     # Everything not in External starts in Training; groups then move to Internal while
     # their epitope keeps a Training positive, which is what "seen" requires (§5.1).
-    rest = [g for u in units.values() for g in u["groups"] if g not in assignment]
-    for group in rest:
+    for group in (g for u in units.values() for g in u["groups"] if g not in assignment):
         assignment[group] = "train"
     in_train = positives[positives["atomic_group_id"].map(assignment).eq("train")]
+    sizes = dict(in_train.groupby("atomic_group_id").size())
+    epitopes_of = {g: set(rows["epitope_canon"])
+                   for g, rows in in_train.groupby("atomic_group_id")}
     remaining = dict(in_train.groupby("epitope_canon")["atomic_group_id"].nunique())
-    internal_positives, internal_epitopes = 0, set()
-    wanted_internal = total * ratios.internal_test / share
-    for group in _order(sorted(set(in_train["atomic_group_id"])), seed, attempt):
-        rows = in_train[in_train["atomic_group_id"] == group]
-        epitopes = set(rows["epitope_canon"])
-        if any(remaining.get(e, 0) <= 1 for e in epitopes):
-            continue  # moving it would leave its epitope unseen in Training
-        if satisfied(internal_positives, internal_epitopes, wanted_internal):
+    rank = _rank(list(sizes), seed, attempt)
+    wanted = total * ratios.internal_test / share
+    moved, count, epitopes = set(), 0, set()
+    while True:
+        options = {}
+        for group, size in sizes.items():
+            if group in moved or group in exposed_groups:
+                continue  # a reference-exposed receptor stays in Training (Rev 1.5, §5.1)
+            if any(remaining.get(e, 0) <= 1 for e in epitopes_of[group]):
+                continue  # moving it would leave its epitope unseen in Training
+            if len(in_train) - count - size < min_positives:
+                continue  # and Training keeps its own hard minimum (§5.3 priority 2)
+            options[group] = (size, epitopes_of[group])
+        pick = _choose(options, count, epitopes, wanted, min_positives, min_epitopes, rank)
+        if pick is None:
             break
-        assignment[group] = "internal_test"
-        internal_positives += len(rows)
-        internal_epitopes |= epitopes
-        for epitope in epitopes:
+        assignment[pick] = "internal_test"
+        moved.add(pick)
+        count += sizes[pick]
+        epitopes |= epitopes_of[pick]
+        for epitope in epitopes_of[pick]:
             remaining[epitope] -= 1
 
-    _allocate_donors(positives, donors, assignment, units, pkb, blocked["cdr3"],
-                     seed, attempt)
+    _allocate_donors(positives, donors, assignment, exposed_groups, pkb, seed, attempt)
     return assignment
 
 
+def _rest_is_viable(structure: _Structure, external_groups: set[str],
+                    min_positives: int, min_epitopes: int) -> bool:
+    """Whether Training and Internal can still meet their hard minimums once those Atomic
+    Groups have gone to External (§5.3 Rev 1.5).
+
+    Every test here is an upper bound, so this only refuses a placement that no completion
+    could have used: Training and Internal share what External leaves and are disjoint, so
+    both need `min_positives` out of it, and Internal's own capacity is bounded by
+    `_internal_capacity`. Training's distinct epitopes are bounded below by Internal's,
+    because an Internal epitope must appear in Training as well.
+    """
+    rest = sum(n for group, n in structure.group_positives.items()
+               if group not in external_groups)
+    if rest < 2 * min_positives:
+        return False
+    capacity, epitopes = _capacity(structure, external_groups)
+    if capacity < min_positives or len(epitopes) < min_epitopes:
+        return False
+    return sum(1 for groups in structure.by_epitope.values()
+               if set(groups) - external_groups) >= min_epitopes
+
+
 def _allocate_donors(positives: pd.DataFrame, donors: pd.DataFrame, assignment: dict[str, str],
-                     units: dict[str, dict], pkb: Pkb, blocked_cdr3: set,
-                     seed: str, attempt: int) -> None:
+                     exposed_groups: set[str], pkb: Pkb, seed: str, attempt: int) -> None:
     """Place the donor-only Atomic Groups where the §5.4.2 count still falls short.
 
     A donor sharing a group with a positive is already placed: the group is indivisible
     (§5.3). The groups left hold donors alone, so they are free, and each goes to the split
-    whose shortfall is largest - with the reference history still barring External where it
-    does (§5.1). Each donor ends up in exactly one split (§5.3).
+    whose shortfall is largest - with the reference history still barring both test splits
+    where it does (§5.1). Each donor ends up in exactly one split (§5.3).
+
+    A donor-only group belongs to no placement unit (units are built from positives), so its
+    own exposure decides it here: a receptor the verified reference developed on belongs to
+    Training and nowhere else, Internal included (Rev 1.5, §5.1 [H]).
     """
-    # A donor-only group belongs to no placement unit (units are built from positives), so
-    # its own exposure has to be read here: a receptor the verified reference developed on
-    # may not be allocated to External either (§5.1 [H]).
-    blocked_from_external = {g for u in units.values() if not u["external_eligible"]
-                             for g in u["groups"]}
-    blocked_from_external |= set(
-        donors.loc[donors["cdr3_canon"].isin(blocked_cdr3), "atomic_group_id"])
     free = [g for g in donors["atomic_group_id"] if g not in assignment]
-    for group in _order(sorted(set(free)), seed, attempt):
+    for group in sorted(set(free), key=_rank(sorted(set(free)), seed, attempt).get):
         members = set(donors.loc[donors["atomic_group_id"] == group, "cdr3_canon"])
-        allowed = [s for s in SPLITS
-                   if not (s == "external_test" and group in blocked_from_external)]
+        allowed = ["train"] if group in exposed_groups else list(SPLITS)
         # where this group closes the most of the §5.4.2 gap; a donor that is a known binder
         # of a split's epitopes closes nothing there, however short that split is (§6.4 L3)
         gain = {
@@ -710,15 +933,21 @@ def _violations(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
             out.append({"constraint": "tcr_epitope_not_shared_with_training",
                         "split": split, "pairs": sorted(shared_pair)})
 
-    # §5.1, §4.8: External carries the strict Reference-Unseen constraint. Its receptors
-    # include the donors allocated to it, whose CDR3beta also appear in External's rows.
-    external_sequences = {"cdr3": cdr3["external_test"],
-                          "epitope": epitopes["external_test"]}
-    for kind, sequences in external_sequences.items():
-        found = sorted(sequences & blocked[kind])
+    # §5.1, §4.8: the reference history binds the two test splits asymmetrically (Rev 1.5).
+    # On the receptor axis both are strict - the donors allocated to a split count as its
+    # receptors - while on the peptide axis only External is: Internal's epitopes may have
+    # been seen by reference models, which is what keeps its epitope diversity (§12 L18).
+    for split in ("internal_test", "external_test"):
+        found = sorted(cdr3[split] & blocked["cdr3"])
         if found:
-            out.append({"constraint": f"external_{kind}_unseen_in_reference_development",
-                        kind: found})
+            out.append({
+                "constraint": f"{split.removesuffix('_test')}_cdr3_unseen_in_reference"
+                              "_development",
+                "split": split, "cdr3": found})
+    exposed_epitopes = sorted(epitopes["external_test"] & blocked["epitope"])
+    if exposed_epitopes:
+        out.append({"constraint": "external_epitope_unseen_in_reference_development",
+                    "epitope": exposed_epitopes})
 
     # §5.3 priority 2 / §5.4.1: the configured minimum sizes are a hard lower bound.
     minimums = cfg.split.minimum_sizes
@@ -765,18 +994,44 @@ def _precheck(positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb) -> dict:
             "per_pmhc": rows}
 
 
-# --- isolation_report (§8.2) --------------------------------------------------------------
+# --- diagnostics for an infeasible run (§5.3, §5.4.1) --------------------------------------
 
 
-def _isolation_report(positives: pd.DataFrame, donors: pd.DataFrame,
-                      group_of: dict[str, str], k_cdr3: int, k_epitope: int) -> dict:
-    """§8.2 isolation_report: nearest-neighbour distances under the enabled thresholds, the
-    Atomic Group size distribution, and the largest component with what it holds.
+def _diagnostics(positives: pd.DataFrame, donors: pd.DataFrame, group_of: dict[str, str],
+                 structure: _Structure) -> dict:
+    """The §5.3 report an infeasible run owes its reader, whichever verdict it reached.
 
-    Oversized components are reported as they are. Nothing here widens a threshold, cuts a
-    Hard Edge or drops a sequence; a corpus that cannot be split is for the user to
-    reconfigure and rerun (§5.3).
+    Rev 1.5 [H]: `split_proven_infeasible` and `split_search_exhausted` differ in guarantee
+    level, not in how locatable their evidence is - both carry the Atomic Group size
+    distribution, the largest component with the epitopes and HLA it holds, and what the
+    placement units look like. The constraints that could not be satisfied sit beside this,
+    in `falsified_conditions` and `closest_attempt` respectively.
     """
+    units = structure.units
+    return {
+        "atomic_groups": _atomic_group_summary(positives, group_of),
+        "placement_units": {
+            "count": len(units),
+            "positives_per_unit": {unit: data["positives"]
+                                   for unit, data in sorted(units.items())},
+            "eligible_for_external": sorted(u for u, d in units.items()
+                                            if d["external_eligible"]),
+            "blocked_from_external": {unit: data["external_blocked_by"]
+                                      for unit, data in sorted(units.items())
+                                      if not data["external_eligible"]},
+        },
+        # Rev 1.5 §5.1: these groups hold a reference-exposed CDR3beta, so the whole group -
+        # positives and donors alike - can only be Training.
+        "atomic_groups_confined_to_training": sorted(structure.exposed_groups),
+        "eligible_positive_samples": int(len(positives)),
+        "eligible_donors": int(len(donors)),
+    }
+
+
+def _atomic_group_summary(positives: pd.DataFrame, group_of: dict[str, str]) -> dict:
+    """§5.3 / §8.2: the Atomic Group size distribution and the largest component with the
+    epitopes and HLA it holds. Oversized components are reported as they are - nothing here
+    widens a threshold, cuts a Hard Edge or drops a sequence."""
     sizes = Counter(Counter(group_of.values()).values())
     members: defaultdict[str, set[str]] = defaultdict(set)
     for seq, group in group_of.items():
@@ -784,7 +1039,32 @@ def _isolation_report(positives: pd.DataFrame, donors: pd.DataFrame,
     largest = max(members, key=lambda g: (len(members[g]), g)) if members else ""
     in_largest = positives[positives["cdr3_canon"].isin(members[largest])] if largest \
         else positives.iloc[:0]
+    return {
+        "count": len(members),
+        "size_distribution": {str(size): int(n) for size, n in sorted(sizes.items())},
+        "largest": {
+            "atomic_group_id": largest,
+            "size": len(members[largest]) if largest else 0,
+            "share_of_sequences": round(len(members[largest]) / len(group_of), 4)
+            if group_of else 0.0,
+            "epitopes": sorted(set(in_largest["epitope_canon"])),
+            "hla": sorted(set(in_largest["hla_canon"])),
+        },
+    }
 
+
+# --- isolation_report (§8.2) --------------------------------------------------------------
+
+
+def _isolation_report(positives: pd.DataFrame, donors: pd.DataFrame,
+                      group_of: dict[str, str], ratios, k_cdr3: int, k_epitope: int) -> dict:
+    """§8.2 isolation_report: nearest-neighbour distances under the enabled thresholds, the
+    Atomic Group size distribution, and the largest component with what it holds.
+
+    Oversized components are reported as they are. Nothing here widens a threshold, cuts a
+    Hard Edge or drops a sequence; a corpus that cannot be split is for the user to
+    reconfigure and rerun (§5.3).
+    """
     cdr3 = {s: set(positives.loc[positives["split"] == s, "cdr3_canon"])
                | set(donors.loc[donors["split"] == s, "cdr3_canon"]) for s in SPLITS}
     epitope = {s: set(positives.loc[positives["split"] == s, "epitope_canon"]) for s in SPLITS}
@@ -804,18 +1084,7 @@ def _isolation_report(positives: pd.DataFrame, donors: pd.DataFrame,
             "cdr3": _distance_histogram(cdr3, k_cdr3, CDR3_ISOLATED_PAIRS),
             "epitope": _distance_histogram(epitope, k_epitope, EPITOPE_ISOLATED_PAIRS),
         },
-        "atomic_groups": {
-            "count": len(members),
-            "size_distribution": {str(size): int(n) for size, n in sorted(sizes.items())},
-            "largest": {
-                "atomic_group_id": largest,
-                "size": len(members[largest]) if largest else 0,
-                "share_of_sequences": round(len(members[largest]) / len(group_of), 4)
-                if group_of else 0.0,
-                "epitopes": sorted(set(in_largest["epitope_canon"])),
-                "hla": sorted(set(in_largest["hla_canon"])),
-            },
-        },
+        "atomic_groups": _atomic_group_summary(positives, group_of),
         # §5.1: pMHC overlap between Internal and Training is allowed and reported apart.
         "internal_pmhc_shared_with_training": sorted(
             set(zip(positives.loc[positives["split"] == "internal_test", "epitope_canon"],
@@ -826,6 +1095,20 @@ def _isolation_report(positives: pd.DataFrame, donors: pd.DataFrame,
         "split_sizes": {s: {"positives": int((positives["split"] == s).sum()),
                             "donors": int((donors["split"] == s).sum()),
                             "distinct_epitopes": len(epitope[s])} for s in SPLITS},
+        # §0 / §5.3 [H]: `target_ratios` is a [P] preference, so what it actually achieved
+        # has to be disclosed quantitatively rather than assumed (Rev 1.5).
+        "ratios": _ratios(positives, ratios),
+    }
+
+
+def _ratios(positives: pd.DataFrame, ratios) -> dict:
+    """The [P] target share of each split beside the share actually achieved (§8.2)."""
+    share = ratios.train + ratios.internal_test + ratios.external_test
+    total = len(positives)
+    return {
+        "target": {s: round(getattr(ratios, s) / share, 4) for s in SPLITS},
+        "achieved": {s: round(int((positives["split"] == s).sum()) / total, 4) if total else 0.0
+                     for s in SPLITS},
     }
 
 

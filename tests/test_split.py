@@ -234,21 +234,61 @@ def test_external_is_isolated_from_verified_reference_development_exposure(mini)
         & {"CASSYYYYYYYYF", "CASSMMMMMMMMF"}
 
 
-def test_a_donor_only_receptor_the_reference_developed_on_stays_out_of_external(mini):
-    """§5.1 [H]: External forbids reference-exposed CDR3beta, donors included - and a
-    donor-only receptor belongs to no placement unit, so its own exposure must be read
-    where it is allocated, not inferred from the positives it shares a group with."""
+def test_internal_cdr3_is_isolated_from_verified_reference_development_exposure(mini):
+    """§5.1 [H] (Rev 1.5): on the receptor axis Internal is as strict as External - a
+    CDR3beta the verified reference developed on may appear in neither test split, so its
+    whole Atomic Group is confined to Training."""
+    write_corpus(mini, [
+        row("CASSLAPGATNEKLFF", "GILGFVFTL"), row("CASSWWWWWWWWF", "GILGFVFTL"),
+        row("CASSPDRGEQYF", "GILGFVFTL"), row("CASSYYYYYYYYF", "NLVPMVATV"),
+        row("CASSTTTTTTTTF", "NLVPMVATV"), row("CASSMMMMMMMMF", "LLWNGPMAV"),
+    ])
+    write_reference(mini, train=[ref_row("CASSWWWWWWWWF", "GILGFVFTL")],
+                    coverage="verified_complete")
+    val = validate(mini / "config.yaml", mini / "resources")
+    cur = curate(val)
+    assert cur.exposure_report["verified_complete_models"] == ["mini_ref"]
+    sp = plan_split(val.config, cur)
+    exposed = sp.positives[sp.positives["cdr3_canon"] == "CASSWWWWWWWWF"]
+    assert len(exposed) == 1 and exposed["split"].iloc[0] == "train"
+    for split in ("internal_test", "external_test"):
+        assert "CASSWWWWWWWWF" not in set(
+            sp.positives.loc[sp.positives["split"] == split, "cdr3_canon"])
+
+
+def test_internal_epitopes_may_be_exposed_in_the_reference_development_exposure(mini):
+    """§5.1 [H] (Rev 1.5): the peptide axis is asymmetric - Internal keeps an epitope the
+    reference trained on, which is what preserves its epitope diversity (§12 L18). Only
+    External's epitopes must be unseen."""
+    write_corpus(mini, [
+        row("CASSLAPGATNEKLFF", "GILGFVFTL"), row("CASSWWWWWWWWF", "GILGFVFTL"),
+        row("CASSYYYYYYYYF", "NLVPMVATV"), row("CASSTTTTTTTTF", "NLVPMVATV"),
+    ])
+    # the reference developed on GILGFVFTL, through a receptor of its own
+    write_reference(mini, train=[ref_row("CASSQEQEQEQEF", "GILGFVFTL")],
+                    coverage="verified_complete")
+    val = validate(mini / "config.yaml", mini / "resources")
+    cur = curate(val)
+    sp = plan_split(val.config, cur)
+    internal = set(sp.positives.loc[sp.positives["split"] == "internal_test", "epitope_canon"])
+    external = set(sp.positives.loc[sp.positives["split"] == "external_test", "epitope_canon"])
+    assert internal == {"GILGFVFTL"}        # exposed, and allowed to be
+    assert external == {"NLVPMVATV"}        # unexposed, as External requires
+
+
+def test_a_donor_only_receptor_the_reference_developed_on_stays_out_of_both_test_splits(mini):
+    """§5.1 [H] (Rev 1.5): the receptor rule covers donor-only CDR3beta, for Internal as
+    well as External - a donor allocated to a split is one of that split's receptors."""
     exposed = DONOR_ROWS[0].split(",")[0]
     write_corpus(mini, FEASIBLE_CORPUS)
     write_reference(mini, train=[ref_row(exposed, "NLVPMVATVK")], test=[NEUTRAL_REFERENCE],
                     coverage="verified_complete")
     val = validate(mini / "config.yaml", mini / "resources")
     cur = curate(val)
-    assert cur.exposure_report["verified_complete_models"] == ["mini_ref"]
     sp = plan_split(val.config, cur)
     donor = sp.donors[sp.donors["cdr3_canon"] == exposed]
     assert len(donor) == 1 and donor["donor_only"].all()
-    assert donor["split"].iloc[0] != "external_test"
+    assert donor["split"].iloc[0] == "train"
 
 
 def test_a_source_that_is_not_verified_complete_does_not_constrain_external(feasible):
@@ -300,6 +340,115 @@ def test_the_ratio_target_is_never_a_size_ceiling(mini):
     ])
     counts = planned(mini).positives["split"].value_counts()
     assert all(counts.get(split, 0) >= 2 for split in SPLITS)
+
+
+@pytest.mark.parametrize("ratios", [
+    (0.6, 0.2, 0.2), (0.3, 0.3, 0.4), (0.8, 0.1, 0.1), (0.9, 0.1, 0.1), (0.34, 0.33, 0.33),
+])
+def test_the_ratio_preference_never_decides_feasibility(feasible, ratios):
+    """§5.3 [H] (Rev 1.5): changing only `target_ratios` may change which legal split is
+    committed, never whether one is found. The regression: a greedy that was forced to keep
+    filling External until it reached the target swallowed the only unit Training and
+    Internal could have used, and the run came out `split_search_exhausted`."""
+    train, internal, external = ratios
+    edit_yaml(feasible / "config.yaml", lambda d: d["split"].update(
+        target_ratios={"train": train, "internal_test": internal,
+                       "external_test": external}))
+    counts = planned(feasible).positives["split"].value_counts()
+    assert all(counts.get(split, 0) >= 1 for split in SPLITS)
+
+
+def test_an_oversized_unit_is_not_forced_in_to_reach_the_ratio(mini):
+    """§5.3 [H] (Rev 1.5): the placement units here hold 5, 3 and 3 positives, so External
+    cannot land on its 10% target whatever is done. It must take the unit that comes closest
+    rather than the first one offered, and never one whose size would starve the rest."""
+    corpus = [row(cdr3, "GILGFVFTL") for cdr3 in
+              ("CASSLAPGATNEKLFF", "CASSWWWWWWWWF", "CASSYYYYYYYYF", "CASSTTTTTTTTF",
+               "CASSPDRGEQYF")]
+    corpus += [row(cdr3, "NLVPMVATV") for cdr3 in
+               ("CASSFFFFFFFFF", "CASSDDDDDDDDF", "CASSNNNNNNNNF")]
+    corpus += [row(cdr3, "LLWNGPMAV") for cdr3 in
+               ("CASSEEEEEEEEF", "CASSVVVVVVVVF", "CASSRRRRRRRRF")]
+    write_corpus(mini, corpus)
+    sp = planned(mini)
+    counts = sp.positives["split"].value_counts()
+    assert counts["external_test"] == 3        # the closest a unit can get to 10% of 11
+    assert counts["train"] >= counts["internal_test"] >= 1
+    achieved = sp.isolation_report["ratios"]
+    assert achieved["target"]["external_test"] == 0.1
+    assert achieved["achieved"]["external_test"] == round(3 / 11, 4)
+
+
+def test_a_contested_unit_is_left_to_internal_when_all_else_is_equal(mini):
+    """§5.3 [P] (Rev 1.5): External's eligibility is the strictest, so its scarcity is
+    settled first - but where two placements satisfy every hard constraint and are equally
+    close to the ratio target, the contested unit (one whose epitope Internal could also use)
+    is left to Internal. Here all three units hold two positives, so only the preference can
+    separate them, and NLVPMVATV's single Atomic Group is the one Internal cannot use."""
+    write_corpus(mini, [
+        row("CASSWWWWWWWWF", "GILGFVFTL"), row("CASSYYYYYYYYF", "GILGFVFTL"),
+        row("CASSTTTTTTTTF", "LLWNGPMAV"), row("CASSFFFFFFFFF", "LLWNGPMAV"),
+        row("CASSLAPGATNEKLFF", "NLVPMVATV"),
+        row("CASSLAPGATNEKLFF", "NLVPMVATV", hla="HLA-B*07:02"),
+    ])
+    sp = planned(mini)
+    external = sp.positives[sp.positives["split"] == "external_test"]
+    assert set(external["epitope_canon"]) == {"NLVPMVATV"}
+    # and canonical order alone would have chosen otherwise, so the preference is what acted
+    assert sorted({"GILGFVFTL", "LLWNGPMAV", "NLVPMVATV"})[0] == "GILGFVFTL"
+
+
+def test_a_split_closes_its_hard_minimum_instead_of_chasing_a_smaller_ratio(mini):
+    """§5.3 [H]: the hard minimum outranks the [P] ratio in the *choice* as well as in the
+    stop rule. With a 1% target and a minimum of 3, External passes its target share while
+    still short, so ranking by distance to the target alone would pick the smallest unit
+    each time and crawl to the minimum - taking more units than it needs and narrowing what
+    the remaining splits can still use. It must close the gap in one step instead."""
+    edit_yaml(mini / "config.yaml", lambda d: d["split"].update(
+        target_ratios={"train": 0.98, "internal_test": 0.01, "external_test": 0.01},
+        minimum_sizes={"min_positives_per_split": 3, "min_distinct_epitopes_per_split": None}))
+    write_corpus(mini, [
+        # one epitope in three groups: the only unit that meets the minimum on its own
+        row("CASSWWWWWWWWF", "KLGGALQAK"), row("CASSYYYYYYYYF", "KLGGALQAK"),
+        row("CASSTTTTTTTTF", "KLGGALQAK"),
+        # and three two-group units, each too small on its own
+        row("CASSFFFFFFFFF", "GILGFVFTL"), row("CASSDDDDDDDDF", "GILGFVFTL"),
+        row("CASSNNNNNNNNF", "NLVPMVATV"), row("CASSEEEEEEEEF", "NLVPMVATV"),
+        row("CASSVVVVVVVVF", "LLWNGPMAV"), row("CASSRRRRRRRRF", "LLWNGPMAV"),
+    ])
+    sp = planned(mini)
+    external = sp.positives[sp.positives["split"] == "external_test"]
+    assert len(external) == 3 and set(external["epitope_canon"]) == {"KLGGALQAK"}
+    for split in SPLITS:
+        assert (sp.positives["split"] == split).sum() >= 3
+
+
+def test_the_two_minimums_are_judged_in_every_combination(mini):
+    """§5.4.1 [H] (Rev 1.5): either minimum alone makes a split's candidate set matter. With
+    `min_positives_per_split = 0` and `min_distinct_epitopes_per_split = 1`, an Internal with
+    no candidate epitope is still a falsified N2 - the regression reported it as the unproven
+    `split_search_exhausted` instead, because N2 only read the positive minimum."""
+    edit_yaml(mini / "config.yaml", lambda d: d["split"]["minimum_sizes"].update(
+        min_positives_per_split=0, min_distinct_epitopes_per_split=1))
+    write_corpus(mini, [row("CASSLAPGATNEKLFF", "GILGFVFTL"),
+                        row("CASSWWWWWWWWF", "NLVPMVATV"),
+                        row("CASSYYYYYYYYF", "LLWNGPMAV")])
+    error = infeasible(mini)
+    assert error.code == PROVEN_INFEASIBLE and "N2" in falsified(error)
+    evidence = next(c for c in error.evidence["falsified_conditions"] if c["id"] == "N2")
+    assert evidence["evidence"]["candidate_epitopes"] == []
+
+
+def test_both_minimums_zero_leaves_an_empty_split_unproven(mini):
+    """§5.4.1 [H]: the mirror image - with *both* minimums zero a split may legitimately be
+    empty, so an empty candidate set falsifies nothing and no proven verdict may be given."""
+    edit_yaml(mini / "config.yaml", lambda d: d["split"]["minimum_sizes"].update(
+        min_positives_per_split=0, min_distinct_epitopes_per_split=0))
+    write_corpus(mini, [row("CASSLAPGATNEKLFF", "GILGFVFTL"),
+                        row("CASSWWWWWWWWF", "NLVPMVATV"),
+                        row("CASSYYYYYYYYF", "LLWNGPMAV")])
+    sp = planned(mini)
+    assert not any(c["falsified"] for c in sp.feasibility["necessary_conditions"])
 
 
 # --- §5.4.2 recomputation before committing ----------------------------------------------
@@ -416,9 +565,29 @@ def test_n5_a_forced_group_starves_the_other_splits(mini):
     forced = evidence["evidence"]["forced_groups"]
     assert [f["epitopes"] for f in forced] == [["NLVPMVATV"]]
     assert forced[0]["forced_into"] == "train"
-    assert forced[0]["internal_positives_without_it"] < forced[0]["min_positives_per_split"]
+    assert (forced[0]["internal_positives_with_it_confined_to_training"]
+            < forced[0]["min_positives_per_split"])
     for condition in error.evidence["falsified_conditions"]:
         assert condition["evidence"]                      # never an empty justification
+
+
+def test_a_group_confined_to_training_is_still_its_epitopes_training_anchor(mini):
+    """§5.4.1 [H]: N5 must not prove an infeasibility that is not there. A group the
+    reference history confines to Training is unusable *by Internal*, but it is exactly what
+    keeps its epitope seen in Training, so the epitope's other groups stay free to move.
+    Reading "confined to Training" as "gone from the corpus" deducts a second Training
+    anchor that no assignment needs and turns a splittable corpus into a proven verdict."""
+    write_corpus(mini, [row("CASSLAPGATNEKLFF", "GILGFVFTL"),
+                        row("CASSWWWWWWWWF", "GILGFVFTL"),
+                        row("CASSYYYYYYYYF", "NLVPMVATV")])
+    write_reference(mini, train=[ref_row("CASSWWWWWWWWF", "GILGFVFTL")],
+                    coverage="verified_complete")
+    sp = planned(mini)
+    placed = sp.positives.set_index("cdr3_canon")["split"].to_dict()
+    assert placed["CASSWWWWWWWWF"] == "train"          # the exposed group, confined
+    assert placed["CASSLAPGATNEKLFF"] == "internal_test"   # its epitope is still seen
+    assert placed["CASSYYYYYYYYF"] == "external_test"
+    assert not any(c["falsified"] for c in sp.feasibility["necessary_conditions"])
 
 
 def test_the_epitope_minimum_is_a_hard_lower_bound_not_a_ratio(mini):
@@ -551,6 +720,33 @@ def test_the_search_stops_when_no_further_candidate_can_be_produced(mini):
     assert "no further distinct candidate assignment" in evidence["stop_reason"]
     # and it says whose supply ran out - not that the legal splits were enumerated
     assert "restarts" in evidence["stop_reason"]
+
+
+@pytest.mark.parametrize("verdict", [PROVEN_INFEASIBLE, SEARCH_EXHAUSTED])
+def test_both_verdicts_carry_the_component_diagnostics(mini, verdict):
+    """§5.3 [H] (Rev 1.5): the two verdicts differ in guarantee level, not in how locatable
+    their evidence is. Both must report the Atomic Group size distribution, the largest
+    component with what it holds, and the constraints that could not be satisfied."""
+    if verdict == SEARCH_EXHAUSTED:
+        error = exhausted(mini)
+        unsatisfied = error.evidence["closest_attempt"]["violated_constraints"]
+    else:
+        # N2: every epitope sits in a single Atomic Group, the first two sequences being
+        # neighbours and therefore one component - which is also the largest one.
+        write_corpus(mini, [row("CASSLRGNEQFF", "GILGFVFTL"),
+                            row("CASSLRGNEQYF", "GILGFVFTL"),
+                            row("CASSWWWWWWWWF", "NLVPMVATV"),
+                            row("CASSYYYYYYYYF", "LLWNGPMAV")])
+        error = infeasible(mini)
+        unsatisfied = error.evidence["falsified_conditions"]
+    assert error.code == verdict
+    groups = error.evidence["atomic_groups"]
+    assert groups["count"] > 0 and groups["size_distribution"]
+    assert groups["largest"]["size"] > 0 and 0 < groups["largest"]["share_of_sequences"] <= 1
+    assert groups["largest"]["epitopes"] and groups["largest"]["hla"]
+    assert error.evidence["placement_units"]["count"] > 0
+    assert error.evidence["eligible_positive_samples"] > 0
+    assert unsatisfied and all(isinstance(item, dict) for item in unsatisfied)
 
 
 def test_nothing_is_relaxed_to_find_a_split(mini):

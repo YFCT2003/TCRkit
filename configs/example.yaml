@@ -27,9 +27,10 @@ isolation:
     min_allowed_distance: 1         # <user-defined>
 split:
   target_ratios: {train: 0.8, internal_test: 0.1, external_test: 0.1}  # <user-defined>; a preference [P], not a hard constraint
-  minimum_sizes:
-    min_positives_per_split: 1      # <user-defined>
-    min_distinct_epitopes_per_split: null  # <user-defined>; null = no minimum
+  minimum_sizes:                    # optional as a whole; omitted keys take the defaults below
+    min_positives_per_split: 1      # default 100 (deduplicated eligible positives); 1 suits this
+                                    # small bundled fixture, which cannot reach 100
+    min_distinct_epitopes_per_split: null  # default null = no minimum
 random:
   split_seed: 42                    # default 42
   sampling_seed: 42                 # default 42
