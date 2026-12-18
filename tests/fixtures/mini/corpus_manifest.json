@@ -22,9 +22,10 @@
       "column_mapping": {
         "cdr3b": "cdr3_beta", "epitope": "peptide", "hla": "mhc", "label": "label",
         "chain": "chain", "tcr_species": "tcr_species",
-        "upstream_record_id": "upstream_id", "publication": "publication"
+        "upstream_record_id": "upstream_id", "publication": "publication",
+        "antigen_type": "antigen"
       },
-      "sha256": "3e4553f079bf2f1592c9173026c7555547d302a50e03082b47a131cd327d3534",
+      "sha256": "726004c8e380a25938b4bf16839907a02f6f34c06f94c82e74b9fce6c2a71a7d",
       "expected_counts": {
         "row_count": 27,
         "accepted_count": 27,

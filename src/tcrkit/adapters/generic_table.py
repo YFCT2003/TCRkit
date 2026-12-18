@@ -13,6 +13,7 @@ FIELDS = {
     "tcr_species",        # species of the receptor; the canonical junction convention is human TRB
     "upstream_record_id", # id of the upstream record this row was imported from (§4.1 Evidence Cluster)
     "publication",        # publication the evidence comes from (§4.1 possible_evidence_duplicate)
+    "antigen_type",       # antigen category the source declares for this epitope (§6.3 taxonomy)
 }
 REQUIRED = {"cdr3b", "epitope", "label"}  # reference data may lack HLA (spec §4.8)
 

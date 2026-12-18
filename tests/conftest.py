@@ -14,7 +14,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 # checksums and counts their manifest declares have to stay in step, or `validate` rejects
 # them, so these keep the two together.
 CORPUS_HEADER = ("cdr3_beta,peptide,mhc,label,study,chain,tcr_species,upstream_id,"
-                 "publication,note")
+                 "publication,note,antigen")
 REFERENCE_HEADER = "CDR3,MT_pep,HLA_type,Label,HLA_sequence,peplen"
 A2 = "HLA-A*02:01"
 
@@ -39,9 +39,13 @@ def edit_json(path, fn):
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def row(cdr3, epitope, hla=A2, label=1, study="s1"):
-    """One corpus row in the mini fixture's `generic_table` schema."""
-    return f"{cdr3},{epitope},{hla},{label},{study},,,,,row"
+def row(cdr3, epitope, hla=A2, label=1, study="s1", antigen=""):
+    """One corpus row in the mini fixture's `generic_table` schema.
+
+    `antigen` is the source's own antigen-category declaration for this epitope; empty means
+    the source declares none, which §6.3 reads as no category evidence.
+    """
+    return f"{cdr3},{epitope},{hla},{label},{study},,,,,row,{antigen}"
 
 
 def ref_row(cdr3, epitope, hla="HLA-A02:01", label=1):

@@ -33,7 +33,7 @@ def test_source_record_fields(mini):
     assert corpus["dataset_version"] == "2026-12-12"
     assert corpus["acquisition_date"] == "2026-12-12"
     assert corpus["source_url"] is None
-    assert corpus["sha256"].startswith("3e4553f0")
+    assert corpus["sha256"].startswith("726004c8")
     assert corpus["accepted_count"] == 27
     assert corpus["column_mapping"]["cdr3b"] == "cdr3_beta"
     assert corpus["column_mapping"]["upstream_record_id"] == "upstream_id"

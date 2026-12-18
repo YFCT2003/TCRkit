@@ -1,28 +1,28 @@
-cdr3_beta,peptide,mhc,label,study,chain,tcr_species,upstream_id,publication,note
-CASSLAPGATNEKLFF,GILGFVFTL,HLA-A*02:01,1,s1,TRB,human,UP1,PUB1,final positive with declared chain and species
-CASSLAPGATNEKLFF,GILGFVFTL,HLA-A*02:01,1,s1-mirror,TRB,human,UP1,PUB1,same declared upstream record id: one evidence cluster
-CASSIRSSYEQYF,GILGFVFTL,HLA-A*02:01,1,s1,,,,,also present in the reference train asset
-CASSPDRGEQYF,NLVPMVATV,HLA-A*02:01,1,s2,,,,,final positive
-CAWSVGQGNTEAFF,KLGGALQAK,HLA-A*03:01,0,s2,,,,,experimental negative
-CASSQDLNTEAFF,KLGGALQAK,,1,s3,,,,,positive without HLA: partial PKB relation and donor only
-CASSIRSSYEQYF,NLVPMVATV,HLA-A*02:01,1,s4,,,,,second epitope for this CDR3beta: multi-target
-CASSPDRGEQYF,NLVPMVATV,HLA-B*07:02,1,s4,,,,,same epitope under another HLA: not multi-target
-CASSPDRGEQYF,NLVPMVATV,HLA-A*02:01,0,s5,,,,,experimental negative contradicting s2: isolate the triplet
-CATSSTGTGGGETQY,GILGFVFTL,HLA-A*02:01,1,s5,,,,,not anchor-inclusive and no declared convention
-CASS*YEQYF,GILGFVFTL,HLA-A*02:01,1,s5,,,,,stop codon inside the sequence
-CASSXXXYEQYF,GILGFVFTL,HLA-A*02:01,1,s5,,,,,unresolved residues
-CAVDIETSGSRLTF,GILGFVFTL,HLA-A*02:01,1,s6,TRA,human,,,source declares the alpha chain
-CASSLDNEQFF,GILGFVFTL,HLA-A*02:01,1,s6,TRB,mouse,,,non-human receptor
-CASSYVGNTGELFF,GILGFVFTX,HLA-A*02:01,1,s6,,,,,non-standard epitope residue
-CASSFSTGELFF,GILGpFVFTL,HLA-A*02:01,1,s6,,,,,modified epitope: never de-modified into the plain peptide
-CASSLGQAYEQYF,NLVPMVATVK,HLA-A*02:01,1,s7,,,,,10-mer epitope: donor and PKB but not final positive
-CASSYF,GILGFVFTL,HLA-A*02:01,1,s7,,,,,below task.cdr3_length_range: donor and PKB but not final positive
-CASSLSGGNEQFF,GILGFVFTL,HLA-A02:01,1,s7,,,,,HLA written without the * separator
-CASSLGTGNEQFF,GILGFVFTL,A*02:01,1,s7,,,,,HLA written without the HLA- prefix
-CASSLRGNEQFF,GILGFVFTL,DQA1*01:02/DQB1*06:02,1,s8,,,,,MHC-II pair: class II is known but V1 has no strict rule
-CASSLNRGNEQFF,GILGFVFTL,H-2-Db,1,s8,,,,,non-human MHC nomenclature
-CASSLQRGNEQFF,GILGFVFTL,HLA-A*02:999,1,s8,,,,,syntactically valid allele absent from the pinned release
-CASSLVVGNEQFF,GILGFVFTL,HLA-A*02:01,1,s9,,,,PUB2,same publication and triplet as s10
-CASSLVVGNEQFF,GILGFVFTL,HLA-A*02:01,1,s10,,,,PUB2,possible evidence duplicate without a declared cluster
-ASSLWEKLAKNIQY,GILGFVFTL,HLA-A*02:01,1,s11,,,,,anchor-trimmed form; only convertible when the source declares which residues it omitted
-CASSLGQAYEQYV,GILGFVFTL,HLA-A*02:01,1,s12,,,,,atypical J anchor (TRBJ2-7*02 form); real residue only under a declared anchor_inclusive convention
+cdr3_beta,peptide,mhc,label,study,chain,tcr_species,upstream_id,publication,note,antigen
+CASSLAPGATNEKLFF,GILGFVFTL,HLA-A*02:01,1,s1,TRB,human,UP1,PUB1,final positive with declared chain and species,Influenza
+CASSLAPGATNEKLFF,GILGFVFTL,HLA-A*02:01,1,s1-mirror,TRB,human,UP1,PUB1,same declared upstream record id: one evidence cluster,Influenza
+CASSIRSSYEQYF,GILGFVFTL,HLA-A*02:01,1,s1,,,,,also present in the reference train asset,
+CASSPDRGEQYF,NLVPMVATV,HLA-A*02:01,1,s2,,,,,final positive,HHV
+CAWSVGQGNTEAFF,KLGGALQAK,HLA-A*03:01,0,s2,,,,,experimental negative,
+CASSQDLNTEAFF,KLGGALQAK,,1,s3,,,,,positive without HLA: partial PKB relation and donor only,
+CASSIRSSYEQYF,NLVPMVATV,HLA-A*02:01,1,s4,,,,,second epitope for this CDR3beta: multi-target,
+CASSPDRGEQYF,NLVPMVATV,HLA-B*07:02,1,s4,,,,,same epitope under another HLA: not multi-target,
+CASSPDRGEQYF,NLVPMVATV,HLA-A*02:01,0,s5,,,,,experimental negative contradicting s2: isolate the triplet,
+CATSSTGTGGGETQY,GILGFVFTL,HLA-A*02:01,1,s5,,,,,not anchor-inclusive and no declared convention,
+CASS*YEQYF,GILGFVFTL,HLA-A*02:01,1,s5,,,,,stop codon inside the sequence,
+CASSXXXYEQYF,GILGFVFTL,HLA-A*02:01,1,s5,,,,,unresolved residues,
+CAVDIETSGSRLTF,GILGFVFTL,HLA-A*02:01,1,s6,TRA,human,,,source declares the alpha chain,
+CASSLDNEQFF,GILGFVFTL,HLA-A*02:01,1,s6,TRB,mouse,,,non-human receptor,
+CASSYVGNTGELFF,GILGFVFTX,HLA-A*02:01,1,s6,,,,,non-standard epitope residue,
+CASSFSTGELFF,GILGpFVFTL,HLA-A*02:01,1,s6,,,,,modified epitope: never de-modified into the plain peptide,
+CASSLGQAYEQYF,NLVPMVATVK,HLA-A*02:01,1,s7,,,,,10-mer epitope: donor and PKB but not final positive,
+CASSYF,GILGFVFTL,HLA-A*02:01,1,s7,,,,,below task.cdr3_length_range: donor and PKB but not final positive,
+CASSLSGGNEQFF,GILGFVFTL,HLA-A02:01,1,s7,,,,,HLA written without the * separator,
+CASSLGTGNEQFF,GILGFVFTL,A*02:01,1,s7,,,,,HLA written without the HLA- prefix,
+CASSLRGNEQFF,GILGFVFTL,DQA1*01:02/DQB1*06:02,1,s8,,,,,MHC-II pair: class II is known but V1 has no strict rule,
+CASSLNRGNEQFF,GILGFVFTL,H-2-Db,1,s8,,,,,non-human MHC nomenclature,
+CASSLQRGNEQFF,GILGFVFTL,HLA-A*02:999,1,s8,,,,,syntactically valid allele absent from the pinned release,
+CASSLVVGNEQFF,GILGFVFTL,HLA-A*02:01,1,s9,,,,PUB2,same publication and triplet as s10,
+CASSLVVGNEQFF,GILGFVFTL,HLA-A*02:01,1,s10,,,,PUB2,possible evidence duplicate without a declared cluster,
+ASSLWEKLAKNIQY,GILGFVFTL,HLA-A*02:01,1,s11,,,,,anchor-trimmed form; only convertible when the source declares which residues it omitted,
+CASSLGQAYEQYV,GILGFVFTL,HLA-A*02:01,1,s12,,,,,atypical J anchor (TRBJ2-7*02 form); real residue only under a declared anchor_inclusive convention,
