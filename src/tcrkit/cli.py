@@ -1,5 +1,9 @@
-"""Command-line entry point. Exit codes: 0 pass, 1 not implemented, 2 infeasible,
-3 failed, 4 configuration/input error."""
+"""Command-line entry point. Exit codes: 0 certified pass (warnings included), 2 infeasible,
+3 failed, 4 configuration/input error (spec §7.2, §9, architecture §6).
+
+The subcommands are fixed at `validate`, `build`, `sample` and `audit`: no per-stage
+subcommand and no `--stop-after` (ruling 2 of `.scratch/tcrkit-v1/spec.md` §2).
+"""
 from __future__ import annotations
 
 import argparse
@@ -8,9 +12,8 @@ from pathlib import Path
 
 from tcrkit.config import ConfigError
 from tcrkit.io import InputError
-from tcrkit.run import validate
+from tcrkit.run import audit_run, run, validate
 
-EXIT_NOT_IMPLEMENTED = 1
 EXIT_CONFIG_ERROR = 4
 
 
@@ -43,35 +46,79 @@ def _validate(args) -> int:
     return 0
 
 
-def _not_implemented(args) -> int:
-    print(f"tcrkit {args.command}: not implemented yet", file=sys.stderr)
-    return EXIT_NOT_IMPLEMENTED
+def _build(args) -> int:
+    return _run(args, reuse=None)
+
+
+def _sample(args) -> int:
+    return _run(args, reuse=args.reuse)
+
+
+def _run(args, reuse: Path | None) -> int:
+    try:
+        result = run(args.config, args.out, args.resources, reuse=reuse)
+    except (ConfigError, InputError) as e:
+        print(f"tcrkit {args.command}: error: {e}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    stream = sys.stdout if result.exit_code == 0 else sys.stderr
+    print(f"{result.status}: {result.message}", file=stream)
+    print(f"  run bundle: {result.path}", file=stream)
+    if result.audit is not None:
+        for check in result.audit.checks:
+            mark = "ok  " if check.passed else "FAIL"
+            print(f"  {mark} {check.name} ({check.independence})", file=stream)
+        for warning in result.audit.warnings:
+            print(f"  warning: {warning['warning']}", file=stream)
+    if result.exit_code != 0:
+        print("  this run is NOT certified; its products are kept and marked as such",
+              file=stream)
+    return result.exit_code
+
+
+def _audit(args) -> int:
+    try:
+        report = audit_run(args.run)
+    except (ConfigError, InputError) as e:
+        print(f"tcrkit audit: error: {e}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    stream = sys.stdout if report.status != "failed" else sys.stderr
+    print(f"{report.status} (read-only audit of {args.run})", file=stream)
+    for check in report.checks:
+        mark = "ok  " if check.passed else "FAIL"
+        print(f"  {mark} {check.name} ({check.independence})", file=stream)
+    for warning in report.warnings:
+        print(f"  warning: {warning['warning']}", file=stream)
+    return 0 if report.status != "failed" else 3
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(prog="tcrkit", description="Auditable TCR-HLA-Epitope benchmark dataset curation.")
     sub = p.add_subparsers(dest="command", required=True, parser_class=_Parser)
+    resources = dict(type=Path, default=Path("resources"),
+                     help="directory holding ipd_imgt_hla/<release>/ (default: ./resources)")
 
     v = sub.add_parser("validate", help="check the configuration and input manifests only")
     v.add_argument("--config", type=Path, required=True)
-    v.add_argument("--resources", type=Path, default=Path("resources"),
-                   help="directory holding ipd_imgt_hla/<release>/ (default: ./resources)")
+    v.add_argument("--resources", **resources)
     v.set_defaults(func=_validate)
 
-    b = sub.add_parser("build", help="run Stages 1-4 (not implemented yet)")
+    b = sub.add_parser("build", help="run Stages 1-4 and write a run bundle")
     b.add_argument("--config", type=Path, required=True)
     b.add_argument("--out", type=Path, required=True)
-    b.set_defaults(func=_not_implemented)
+    b.add_argument("--resources", **resources)
+    b.set_defaults(func=_build)
 
-    s = sub.add_parser("sample", help="re-run Stage 3 and audit on an existing run (not implemented yet)")
+    s = sub.add_parser("sample", help="rerun Stage 3 and the audit on an existing run's "
+                                      "frozen Stage 1 and Stage 2 products")
     s.add_argument("--config", type=Path, required=True)
     s.add_argument("--reuse", type=Path, required=True)
     s.add_argument("--out", type=Path, required=True)
-    s.set_defaults(func=_not_implemented)
+    s.add_argument("--resources", **resources)
+    s.set_defaults(func=_sample)
 
-    a = sub.add_parser("audit", help="independent audit of an existing run (not implemented yet)")
+    a = sub.add_parser("audit", help="independent read-only audit of an existing run")
     a.add_argument("--run", type=Path, required=True)
-    a.set_defaults(func=_not_implemented)
+    a.set_defaults(func=_audit)
     return p
 
 

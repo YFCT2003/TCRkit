@@ -14,22 +14,76 @@ tcrkit validate --config configs/example.yaml --resources tests/fixtures/mini/re
 
 ```bash
 tcrkit validate --config CONFIG [--resources DIR]       # check config, pinned resources and input manifests only
-tcrkit build    --config CONFIG --out DIR               # Stages 1-4 (not implemented yet)
-tcrkit sample   --config CONFIG --reuse RUN --out DIR   # Stage 3 + audit on an existing run (not implemented yet)
-tcrkit audit    --run RUN                               # independent audit (not implemented yet)
+tcrkit build    --config CONFIG --out DIR               # Stages 1-4; writes one run bundle
+tcrkit sample   --config CONFIG --reuse RUN --out DIR   # rerun Stage 3 + audit on an existing run's frozen products
+tcrkit audit    --run RUN                               # independent, read-only audit of an existing run
 ```
 
 - `--config`: YAML configuration; relative paths inside it are resolved against its directory.
 - `--resources`: directory holding the pinned reference resources (default `./resources`, relative to
   the current directory).
 
-Exit codes: `0` pass · `1` subcommand not implemented yet (development placeholder) · `2` infeasible ·
+Exit codes: `0` certified (`certified_pass` or `certified_pass_with_warnings`) · `2` infeasible ·
 `3` failed · `4` configuration/input error (including command-line usage errors). Configuration and
 input errors stop before a run starts: no run status or certificate is produced.
+
+`tcrkit sample --reuse RUN` reads that run's frozen Stage 1 and Stage 2 products and reruns the
+negative sampling and the audit alone, writing a new run bundle that records where it reused from.
+It is refused unless the inputs are the ones that run was curated from and the configuration is the
+same apart from `random.sampling_seed` — the one key a resampling may change.
 
 `tcrkit validate` checks, in order: the configuration (closed key set, spec §9); the pinned
 IPD-IMGT/HLA release; the structure of both input manifests; then each input file's sha256 and
 expected counts. It reports the number of sources, files and records, and each source's versions.
+
+## Outputs
+
+A run writes one bundle under `--out`:
+
+```
+runs/<run_id>/
+├── manifest.json            # sha256 and row/line count of every file; the CSV columns and dtypes
+├── resolved_config.yaml     # every effective value, defaults and fixed constants included
+├── inputs.json              # the frozen input records the run was built from
+├── stage1/  stage2/  stage3/   # the frozen stage products (Parquet + JSON), never rewritten
+├── datasets/                # train.csv, internal_test.csv, external_test.csv + metadata.parquet
+└── reports/                 # report.json, audit_report.json, certificate.json
+```
+
+The datasets are **exactly three** CSVs whose first four columns are `Epitope,HLA,CDR3beta,Label`,
+plus `example_id`, which joins each row to the metadata sidecar. There is no `validation.csv` and no
+cross-validation fold file: splitting `train.csv` further is the downstream's own job, and it must
+group by the exported `atomic_group_id` to avoid neighbour leakage between folds (spec §1, §12 L14).
+The sidecar also carries `entity_id`, the label source and every negative's lineage — target,
+donor evidence, tier, phase, donor use count, configuration digest and seed.
+
+`report.json` is one production report with the six sections of spec §8.2 (`data_retention`,
+`split_composition`, `datasets_metadata`, `exposure_report`, `isolation_report`,
+`negative_sampling`). `audit_report.json` and `certificate.json` stay separate, because the
+independent audit has to be producible without reading the production report.
+
+The audit recomputes the hard conditions from the frozen products — the neighbour isolation by
+direct pairwise comparison of every pair the constraints cover, the four exposure states, the tiers,
+the PKB exclusion and the 1:1 bijection compared as **sets** — and reports the independence level of
+each check, together with what a check does *not* recompute. `tcrkit audit --run` additionally
+rechecks every file of the bundle, and every input still in place, against the checksums in
+`manifest.json`, which is what tells a product replaced after certification from one that was not.
+It is read-only: it repairs nothing, and a failed check ends the run as `failed`, to be fixed by
+rerunning Stage 3 on the frozen upstream products rather than by patching a product.
+
+Terminal status, as recorded in every artefact: `certified_pass`, `certified_pass_with_warnings`,
+`infeasible` or `failed`. **Only a certified run writes `datasets/`**; an infeasible or failed run
+keeps the products it reached, with `certified: false` in each artefact, so it cannot be mistaken for
+a publishable result. A run that includes a reference source which is not `verified_complete` is
+capped at `certified_pass_with_warnings`, and the certificate then claims no Reference-Unseen
+guarantee for that source (spec §4.8, §7.2).
+
+The certificate bounds what was certified: the Reference Universe with each source's coverage
+status, the isolation thresholds and the distance definition, the pinned resource versions, the
+Evidence Policies, the cross-reactivity and AS policies with their sampling preferences, the seeds,
+the software version — and all of §12's known limitations, L1 to L19. It states that certification
+means only that the declared construction constraints passed independent recomputation, and makes no
+absolute claim about leakage or about artificial negatives being true non-binders.
 
 ## Configuration
 

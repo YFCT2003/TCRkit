@@ -328,6 +328,13 @@ def entity_id(cdr3_canon: str, epitope_canon: str, hla_canon: str) -> str:
     return _digest("entity", cdr3_canon, epitope_canon, hla_canon)
 
 
+def example_id(split: str, label: int, cdr3_canon: str, epitope_canon: str,
+               hla_canon: str) -> str:
+    """Identity of a Benchmark Example: its split, its label and its canonical triplet. A
+    function of content alone, so it is never a CSV row number (§3.2, §8.2)."""
+    return _digest("example", split, str(label), cdr3_canon, epitope_canon, hla_canon)
+
+
 def atomic_group_id(sequences: Iterable[str]) -> str:
     """Identity of an Atomic Group: a function of its member sequences alone, so the same
     component gets the same id across runs and input orderings (§3.2, §5.3)."""

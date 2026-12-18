@@ -1,11 +1,15 @@
 """Input manifests (structure of example_data/PISTE/manifest.json), file checksums,
-and the pinned IPD-IMGT/HLA release (spec §3.1, §4.8, §9)."""
+the pinned IPD-IMGT/HLA release, and the run bundle's file formats (spec §3.1, §4.8, §8.1,
+§9)."""
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Annotated, Literal
 
+import numpy as np
+import pandas as pd
 import yaml
 from pydantic import Field, ValidationError, model_validator
 
@@ -195,3 +199,49 @@ def check_ipd_release(resources_root: Path, release: str) -> Path:
             "IPD-IMGT/HLA releases must not be mixed"
         )
     return release_dir
+
+
+# --- run bundle files (spec §8.1; the formats themselves are [E]) ------------------------
+
+
+def write_table(frame: pd.DataFrame, path: Path) -> Path:
+    """Write one stage product as Parquet, which keeps the dtypes a CSV round trip loses."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frame.to_parquet(path, index=False)
+    return path
+
+
+def read_table(path: Path) -> pd.DataFrame:
+    """Read back a frozen stage product. Nothing here recomputes it (§7.1)."""
+    return pd.read_parquet(path)
+
+
+def write_json(data: dict, path: Path) -> Path:
+    """Write a report, certificate or frozen dict product, key order as written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=_plain) + "\n",
+                    encoding="utf-8")
+    return path
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def write_yaml(data: dict, path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
+                    encoding="utf-8")
+    return path
+
+
+def _plain(value):
+    """JSON fallback for the types a product legitimately holds: sets, numpy scalars and
+    paths. Anything else is a bug in the producer and must not be silently stringified."""
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(f"{type(value).__name__} is not a JSON product value: {value!r}")

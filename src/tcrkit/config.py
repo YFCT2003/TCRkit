@@ -2,6 +2,7 @@
 V1 fixed semantic constants echoed only in the resolved config."""
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -153,6 +154,31 @@ def load_config(path: Path) -> Config:
         return Config.model_validate(raw)
     except ValidationError as e:
         raise ConfigError(f"{path}: {describe_errors(e)}") from e
+
+
+def config_from_resolved(resolved: dict) -> Config:
+    """Rebuild the configuration from a run's `resolved_config.yaml` (spec §8.1).
+
+    The resolved config echoes the V1 fixed semantic constants, which the user's own
+    configuration may not contain, so they are dropped again here; everything else is
+    validated by the same schema. This is how `tcrkit audit` reads the configuration a
+    frozen run was produced under, without asking for the original file.
+    """
+    raw = deepcopy(resolved)
+    for dotted in FIXED_CONSTANTS:
+        *parents, leaf = dotted.split(".")
+        node = raw
+        for part in parents:
+            node = node.get(part) if isinstance(node, dict) else None
+            if node is None:
+                break
+        if isinstance(node, dict):
+            node.pop(leaf, None)
+    raw = {key: value for key, value in raw.items() if value != {}}
+    try:
+        return Config.model_validate(raw)
+    except ValidationError as e:
+        raise ConfigError(f"resolved configuration is not valid: {describe_errors(e)}") from e
 
 
 def resolved_config(cfg: Config) -> dict:
