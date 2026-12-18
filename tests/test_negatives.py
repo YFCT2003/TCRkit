@@ -12,6 +12,7 @@ import pytest
 
 from conftest import A2, row, write_reference
 from test_split import DONOR_ROWS, NEUTRAL_REFERENCE, write_corpus
+from tcrkit import negatives
 from tcrkit.curation import curate
 from tcrkit.negatives import (
     AMBIGUOUS,
@@ -21,6 +22,7 @@ from tcrkit.negatives import (
     Pmhc,
     TargetRow,
     antigen_types,
+    one_to_one_counts,
     pair_split,
     sample_negatives,
     tier_of,
@@ -160,10 +162,17 @@ def test_other_is_a_category_when_the_source_declares_it():
     assert antigen_types(evidence(("GILGFVFTL", "Other", True)))["GILGFVFTL"] == "Other"
 
 
-def test_the_declaration_is_matched_whatever_its_spacing_and_punctuation():
-    for spelling in ("SARS-CoV-2", "sars cov 2", "SARS_CoV_2", "sarscov2"):
-        found = antigen_types(evidence(("GILGFVFTL", spelling, True)))
-        assert found["GILGFVFTL"] == "SARS-CoV-2", spelling
+def test_only_letter_case_and_the_separator_style_are_read_as_spelling():
+    """§6.3: the category must be *named*. Case and which separator joins the parts of a
+    hyphenated name are spelling; no character is ever dropped to reach a match, because
+    that is how a near-miss becomes a false identification."""
+    for spelling in ("SARS-CoV-2", "sars cov 2", "SARS_CoV_2", " SARS-CoV-2 "):
+        assert antigen_types(evidence(("GILGFVFTL", spelling, True)))["GILGFVFTL"] \
+            == "SARS-CoV-2", spelling
+    for near_miss in ("sarscov2", "SARS-CoV-2019", "SARS-CoV", "Cancer?", "HIV-2",
+                      "Influenza A", "not Influenza"):
+        assert antigen_types(evidence(("GILGFVFTL", near_miss, True)))["GILGFVFTL"] \
+            == UNKNOWN, near_miss
 
 
 def test_only_reliable_positive_evidence_carries_a_category():
@@ -257,6 +266,23 @@ def test_the_traversal_is_a_pmhc_round_robin():
                           {first: pool, second: pool}, SEED)
     assert [x.target.entity_id for x in pairings] == ["a0", "b0", "a1", "b1"]
     assert all(x.phase == 1 for x in pairings)
+
+
+def test_the_tier_is_judged_once_per_pmhc_and_signature(monkeypatch):
+    """§6.5.3 [H]: no pMHC x donor combination is enumerated for its own sake. Donors that
+    look alike to §6.2 share one judgement, so judging a pool of 20 look-alike donors over
+    two pMHC costs two judgements, not forty."""
+    calls = []
+    real = negatives.tier_of
+    monkeypatch.setattr(negatives, "tier_of",
+                        lambda p, d: (calls.append((p, d.cdr3)), real(p, d))[1])
+    pmhcs = [pmhc(epitope=e) for e in ("AAAAAAAAA", "BBBBBBBBB")]
+    pool = tuple(donor(cdr3=f"CASSD{i:02d}EQYF") for i in range(20))
+    pairings = pair_split([t for i, p in enumerate(pmhcs) for t in targets(p, 2, f"p{i}")],
+                          {p: pool for p in pmhcs}, SEED)
+    assert len(pairings) == 4
+    assert len({d.signature for d in pool}) == 1
+    assert len(calls) == len(pmhcs)
 
 
 def test_the_same_seed_and_input_give_the_same_assignment():
@@ -380,13 +406,36 @@ def test_the_derived_antigen_type_replaces_no_evidence_level_context(mini):
         {"Dengue virus": 1}
 
 
+def test_the_one_to_one_counts_come_from_four_independent_sources(mini):
+    """§6.6: positives off the frozen split, negatives off the table, the matched targets and
+    the unique triplets off the triplets themselves - and they must agree."""
+    _cfg, _cur, sp, neg = sampled(mini)
+    counts = one_to_one_counts(sp, neg.rows)
+    for split, c in counts.items():
+        assert len(set(c.values())) == 1, (split, c)
+        assert c["positives"] == int((sp.positives["split"] == split).sum())
+
+
+def test_a_broken_bijection_ends_the_run_as_a_defect(mini):
+    """§6.5.1 [H]: the §5.4.2 criterion is checked first, so a 1:1 that does not hold after
+    pairing is a defect of this module - an ordinary exception, never an infeasibility."""
+    cfg, cur, sp, _ = sampled(mini)
+    doubled = dataclasses.replace(
+        sp, positives=pd.concat([sp.positives, sp.positives.iloc[[0]]], ignore_index=True))
+    with pytest.raises(RuntimeError) as raised:
+        sample_negatives(cfg, cur, doubled)
+    assert not isinstance(raised.value, Infeasible)
+    assert "§6.6 integrity conditions" in str(raised.value)
+
+
 def test_the_report_holds_what_8_2_requires_of_negative_sampling(mini):
     cfg, cur, sp, neg = sampled(mini)
     report = neg.report
     assert report["strategy"] == "Lu-style Refined AS with TCRkit-specific constraints"
     assert "presumed negative" in report["label_semantics"].lower()
     for split, section in report["per_split"].items():
-        assert section["negatives"] == section["positives"]
+        assert section["negatives"] == section["positives"] == section["matched_targets"] \
+            == section["unique_triplets"]
         assert sum(t["count"] for t in section["tiers"].values()) == section["negatives"]
         assert section["phases"]["phase_1"] + section["phases"]["phase_2"] \
             == section["negatives"]

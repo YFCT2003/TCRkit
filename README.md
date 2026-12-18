@@ -119,13 +119,15 @@ Cluster, and to flag same-publication records with the same triplet as a possibl
 `antigen_type` is the source's own antigen category for that epitope, which the negative sampling
 reads for its Tier 3 judgement (spec §6.3). A value counts only when it names one of the nine
 versioned `lu9_v1` categories — `Cancer`, `HBV`, `HHV`, `HIV`, `Influenza`, `Other`, `SARS-CoV-1`,
-`SARS-CoV-2`, `YFV` — where case and separators are ignored, so `sars cov 2` and `SARS-CoV-2` are the
-same declaration. V1 keeps no synonym or organism-name table: any other value contributes no
-category — the epitope then resolves from whatever recognised categories its other records declare,
-and `unknown` if there are none — and every such value is listed in the report. A category is never
-guessed from the peptide and `Other` is never used to fill a missing one. One canonical epitope
-whose records declare two recognised categories resolves to `ambiguous`; neither `ambiguous` nor
-`unknown` can reach Tier 3.
+`SARS-CoV-2`, `YFV`. Only two things about the writing are read as spelling: letter case, and which
+separator (`-`, `_` or a space) joins the parts of a hyphenated name — so `SARS-CoV-2`, `sars cov 2`
+and `SARS_CoV_2` are one declaration. **No character is ever dropped to reach a match**: `sarscov2`,
+`SARS-CoV-2019`, `SARS-CoV`, `Influenza A` and `Cancer?` name no category. V1 keeps no synonym or
+organism-name table: a value the taxonomy does not hold contributes no category — the epitope then
+resolves from whatever recognised categories its other records declare, and `unknown` if there are
+none — and every such value is listed in the report. A category is never guessed from the peptide and
+`Other` is never used to fill a missing one. One canonical epitope whose records declare two
+recognised categories resolves to `ambiguous`; neither `ambiguous` nor `unknown` can reach Tier 3.
 
 `cdr3_boundary_convention` is what the source declares about its own CDR3β boundaries, and the
 declaration must itself have a traceable basis in the source's own documentation — it is never made
@@ -166,4 +168,6 @@ own design — this is not a reproduction of that paper's sampling implementatio
 an unvalidated working hypothesis and must not be read as an ordering of false-negative probability
 (spec §12 L1, L4, §13.2). Donor reuse has no hard cap: reuse is a preference only, and the measured
 tier composition, reuse distribution and donor MHC class / allele composition in the report are the
-whole of what is claimed (spec §12 L11).
+whole of what is claimed (spec §12 L11). A donor restricted by a non-classical class I locus
+(HLA-E/F/G) is read conservatively as having no resolvable allele and falls to Tier 4, which shifts
+the measured tier composition towards Tier 4 (spec §12 L19).

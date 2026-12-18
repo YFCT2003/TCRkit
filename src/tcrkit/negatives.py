@@ -68,11 +68,21 @@ LU9_V1_CATEGORIES = ("Cancer", "HBV", "HHV", "HIV", "Influenza", "Other",
 AMBIGUOUS = "ambiguous"
 UNKNOWN = "unknown"
 
-# A source declares a category by name. Spacing, case and separators are normalised away,
-# because they are spelling and not meaning; nothing else is interpreted. V1 keeps no
-# synonym or organism-name table, so a value outside the taxonomy is no category evidence -
-# it is never guessed at and never filled with `Other` (§6.3 [H]).
-_CATEGORY_BY_SPELLING = {re.sub(r"[^a-z0-9]", "", c.lower()): c for c in LU9_V1_CATEGORIES}
+# A source declares a category by its name. Only two things about the writing are read as
+# spelling rather than meaning: letter case, and which separator joins the parts of a
+# hyphenated name - so `SARS-CoV-2`, `sars cov 2` and `SARS_CoV_2` are one declaration.
+# **No character is ever deleted**: `sarscov2`, `SARS-CoV-2019` and `Cancer?` are not the
+# category, because dropping or ignoring characters is how a near-miss turns into a false
+# identification. V1 keeps no synonym or organism-name table, so any value the taxonomy does
+# not hold is no category evidence - never guessed at, never filled with `Other` (§6.3 [H]).
+_SEPARATORS = re.compile(r"[\s_-]+")
+_CATEGORY_BY_SPELLING = {_SEPARATORS.sub("-", c.strip().lower()): c
+                         for c in LU9_V1_CATEGORIES}
+
+
+def _declared_category(value: str) -> str | None:
+    """The lu9_v1 category this source value names, or None if it names none (§6.3)."""
+    return _CATEGORY_BY_SPELLING.get(_SEPARATORS.sub("-", str(value).strip().lower()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +118,15 @@ class Donor:
     allele_complete: bool
     antigen_set: frozenset[str]
     evidence_ids: tuple[str, ...]
+
+    @property
+    def signature(self) -> tuple:
+        """Everything a tier judgement reads of this donor, and nothing else (§6.2).
+
+        Two donors with the same signature get the same tier for any pMHC, which is what
+        lets the judgement be made once per signature instead of once per donor (§6.5.3).
+        """
+        return (self.class_set, self.allele_set, self.allele_complete, self.antigen_set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +193,7 @@ def antigen_types(evidence: pd.DataFrame) -> dict[str, str]:
     rows = evidence.loc[evidence["reliable_positive"] & (evidence["epitope_canon"] != ""),
                         ["epitope_canon", "source_antigen_type"]]
     for epitope, declared in rows.itertuples(index=False, name=None):
-        category = _CATEGORY_BY_SPELLING.get(re.sub(r"[^a-z0-9]", "", str(declared).lower()))
+        category = _declared_category(declared)
         found.setdefault(epitope, set())
         if category:
             found[epitope].add(category)
@@ -190,13 +209,12 @@ def donor_contexts(evidence: pd.DataFrame, receptors: set[str],
     its source has: §6.2 says "all its reliable positive evidence", and a wider set of
     evidence can only lower a tier, never raise it.
 
-    One disclosed conservatism: a resolvable two-field allele is read from `hla_two_field`,
-    which Stage 1 fills only for the Final-Positive loci A/B/C (§4.4). Class I evidence at
-    HLA-E/F/G therefore counts here as an unresolved allele and sets `allele_complete` to
-    false, so such a donor falls to Tier 4 where §6.2 would allow Tier 2. The direction is
-    safe - it only lowers a tier, never raises one - and the effect is visible in the
-    measured tier composition the report discloses (§8.2, §12 L11). Reading those loci as
-    resolvable alleles would mean changing what Stage 1 records, which is out of scope here.
+    One disclosed conservatism, declared as §12 L19: a resolvable two-field allele is read
+    from `hla_two_field`, which Stage 1 fills only for the Final-Positive loci A/B/C (§4.4).
+    Class I evidence at HLA-E/F/G therefore counts here as an unresolved allele and sets
+    `allele_complete` to false, so such a donor falls to Tier 4 where §6.2 would allow Tier
+    2. The direction is safe - it only lowers a tier, never raises one - and the effect is
+    visible in the measured tier composition the report discloses (§8.2, §12 L11, L19).
     """
     rows = evidence.loc[evidence["reliable_positive"] & evidence["cdr3_canon"].isin(receptors),
                         ["cdr3_canon", "epitope_canon", "mhc_class", "hla_two_field",
@@ -240,6 +258,11 @@ def pair_split(targets: Iterable[TargetRow], legal: dict[Pmhc, tuple[Donor, ...]
 
     Ties are broken deterministically by the sampling sub-seed over canonical identities, so
     the same seed and input give the same assignment and the seed moves nothing but a tie.
+
+    §6.5.3 [H]: no combination of pMHC and donor is enumerated for its own sake. The tier is
+    judged when a candidate is actually weighed, and cached by `(pMHC, donor signature)` -
+    donors that look alike to §6.2 share one judgement, so the cache holds signatures rather
+    than receptors.
     """
     by_pmhc: dict[Pmhc, list[TargetRow]] = {}
     for target in targets:
@@ -248,8 +271,21 @@ def pair_split(targets: Iterable[TargetRow], legal: dict[Pmhc, tuple[Donor, ...]
     for p in order:
         by_pmhc[p].sort(key=lambda t: (t.cdr3, t.entity_id))
 
-    tie = {d.cdr3: _tie_break(seed, d.cdr3) for pool in legal.values() for d in pool}
-    tier = {(p, d.cdr3): tier_of(p, d) for p in order for d in legal[p]}
+    judged: dict[tuple, int] = {}
+
+    def tier(p: Pmhc, d: Donor) -> int:
+        key = (p, d.signature)
+        if key not in judged:
+            judged[key] = tier_of(p, d)
+        return judged[key]
+
+    tie: dict[str, str] = {}
+
+    def tie_break(cdr3: str) -> str:
+        if cdr3 not in tie:
+            tie[cdr3] = _tie_break(seed, cdr3)
+        return tie[cdr3]
+
     used_count: Counter[str] = Counter()
     used_in_pmhc: dict[Pmhc, set[str]] = {p: set() for p in order}
 
@@ -261,7 +297,8 @@ def pair_split(targets: Iterable[TargetRow], legal: dict[Pmhc, tuple[Donor, ...]
             target = by_pmhc[p][round_index]
             unused = [d for d in legal[p] if not used_count[d.cdr3]]
             if unused:
-                phase, chosen = 1, min(unused, key=lambda d: (tier[p, d.cdr3], tie[d.cdr3]))
+                phase = 1
+                chosen = min(unused, key=lambda d: (tier(p, d), tie_break(d.cdr3)))
             else:
                 rest = [d for d in legal[p] if d.cdr3 not in used_in_pmhc[p]]
                 if not rest:
@@ -272,9 +309,9 @@ def pair_split(targets: Iterable[TargetRow], legal: dict[Pmhc, tuple[Donor, ...]
                         f"not an infeasibility"
                     )
                 phase = 2
-                chosen = min(rest, key=lambda d: (used_count[d.cdr3], tier[p, d.cdr3],
-                                                  tie[d.cdr3]))
-            pairings.append(Pairing(target=target, donor=chosen, tier=tier[p, chosen.cdr3],
+                chosen = min(rest, key=lambda d: (used_count[d.cdr3], tier(p, d),
+                                                  tie_break(d.cdr3)))
+            pairings.append(Pairing(target=target, donor=chosen, tier=tier(p, chosen),
                                     phase=phase, donor_used_count=used_count[chosen.cdr3]))
             used_count[chosen.cdr3] += 1
             used_in_pmhc[p].add(chosen.cdr3)
@@ -333,8 +370,52 @@ def sample_negatives(cfg: Config, cur: Curation, sp: Split) -> Negatives:
         )
 
     frame = pd.DataFrame(rows, columns=_COLUMNS)
-    return Negatives(rows=frame, report=_report(cfg, seed, frame, feasibility,
+    counts = one_to_one_counts(sp, frame)
+    _require_one_to_one(counts)
+    return Negatives(rows=frame, report=_report(cfg, seed, frame, counts, feasibility,
                                                 antigen, cur.evidence))
+
+
+# --- the §6.6 integrity conditions -------------------------------------------------------
+
+
+def one_to_one_counts(sp: Split, rows: pd.DataFrame) -> dict[str, dict[str, int]]:
+    """Per split, the four counts §6.6 requires to agree, each taken from its own source.
+
+    `positives` is counted on the frozen Stage 2 split and `negatives` on the generated
+    table, so `N_positive == N_negative` is a comparison of two independent counts and not a
+    restatement of one. `matched_targets` counts the distinct targets the table refers to,
+    which together with the row count is the bijection, and `unique_triplets` is L4 read off
+    the generated triplets themselves.
+    """
+    return {
+        split: {
+            "positives": int((sp.positives["split"] == split).sum()),
+            "negatives": int(len(in_split)),
+            "matched_targets": int(in_split["target_id"].nunique()),
+            "unique_triplets": int(len(set(zip(in_split["epitope_canon"],
+                                               in_split["hla_canon"],
+                                               in_split["cdr3_canon"])))),
+        }
+        for split, in_split in ((s, rows[rows["split"] == s]) for s in SPLITS)
+    }
+
+
+def _require_one_to_one(counts: dict[str, dict[str, int]]) -> None:
+    """Stop the run unless every split is 1:1, a bijection and free of repeated triplets.
+
+    Reached only once the §5.4.2 criterion has held, so a disagreement here is a defect of
+    this module and must end the run as `failed` - never as an infeasibility, and never as a
+    quietly relaxed constraint (§6.5.1 [H], §6.6 [H]).
+    """
+    wrong = {split: c for split, c in counts.items() if len(set(c.values())) > 1}
+    if wrong:
+        raise RuntimeError(
+            f"implementation defect: the §6.6 integrity conditions do not hold for "
+            f"{sorted(wrong)} - counts {wrong}. Every split must satisfy "
+            f"N_positive == N_negative == N_matched_targets == N_unique_negative_triplets; "
+            f"the §5.4.2 criterion held, so this is a defect of Stage 3, not an infeasibility"
+        )
 
 
 # --- the §5.4.2 criterion on the committed split ----------------------------------------
@@ -402,7 +483,7 @@ def _row(split: str, pairing: Pairing, excluded: dict, digest: str, seed: int) -
     }
 
 
-def _report(cfg: Config, seed: str, rows: pd.DataFrame, feasibility: dict,
+def _report(cfg: Config, seed: str, rows: pd.DataFrame, counts: dict, feasibility: dict,
             antigen: dict[str, str], evidence: pd.DataFrame) -> dict:
     """The §8.2 `negative_sampling` content: what was actually produced, measured.
 
@@ -418,18 +499,21 @@ def _report(cfg: Config, seed: str, rows: pd.DataFrame, feasibility: dict,
         "seed": {"sampling_seed": cfg.random.sampling_seed, "sub_seed": seed},
         "feasibility": feasibility,
         "antigen_resolution": _antigen_report(cfg, antigen, evidence),
-        "per_split": {split: _split_report(rows[rows["split"] == split], feasibility, split)
+        "per_split": {split: _split_report(rows[rows["split"] == split], counts[split],
+                                           feasibility, split)
                       for split in SPLITS},
     }
 
 
-def _split_report(rows: pd.DataFrame, feasibility: dict, split: str) -> dict:
+def _split_report(rows: pd.DataFrame, counts: dict[str, int], feasibility: dict,
+                  split: str) -> dict:
     uses = Counter(rows["cdr3_canon"])
     total = len(rows)
     exclusions = [r for r in feasibility["per_pmhc"] if r["split"] == split]
     return {
-        "positives": total,       # one negative per final positive, so these are equal (L6)
-        "negatives": total,
+        # the §6.6 counts, each from its own source and checked to agree before this report
+        # was written; `positives` is read off the frozen Stage 2 split, not off this table
+        **counts,
         "tiers": {
             str(tier): {"count": int((rows["tier"] == tier).sum()),
                         "proportion": round(float((rows["tier"] == tier).sum() / total), 6)
@@ -469,10 +553,7 @@ def _antigen_report(cfg: Config, antigen: dict[str, str], evidence: pd.DataFrame
     could not place in the pinned taxonomy - which stay `unknown` and are disclosed."""
     declared = evidence.loc[evidence["reliable_positive"] & (evidence["source_antigen_type"] != ""),
                             "source_antigen_type"]
-    outside = Counter(
-        value for value in declared
-        if re.sub(r"[^a-z0-9]", "", str(value).lower()) not in _CATEGORY_BY_SPELLING
-    )
+    outside = Counter(value for value in declared if _declared_category(value) is None)
     resolved = Counter(antigen.values())
     return {
         "taxonomy": cfg.resources.antigen_taxonomy,
