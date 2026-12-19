@@ -1042,20 +1042,27 @@ def _class_balance(sp, neg) -> CheckResult:
 
     Equal counts do not imply equal sets, so the target ids of the negatives are compared
     with the positive ids of the **frozen split product** - never with the negative table's
-    own count. A difference is an implementation defect: the run is `failed`, and it must
-    not be reported as any kind of infeasibility (ruling 2 of `spec.md` §2c).
+    own count. The positives are counted both as rows and as a set: a positive listed twice
+    would otherwise be matched by one negative and still look 1:1, while the exported
+    datasets would hold two positive rows against it. A difference is an implementation
+    defect: the run is `failed`, and it must not be reported as any kind of infeasibility
+    (ruling 2 of `spec.md` §2c).
     """
-    unmatched, duplicated, repeated_donor = [], [], []
+    unmatched, duplicated, repeated_donor, listed_twice = [], [], [], []
     per_split = {}
     for split in SPLITS:
-        positives = set(sp.positives.loc[sp.positives["split"] == split, "entity_id"])
+        listed = list(sp.positives.loc[sp.positives["split"] == split, "entity_id"])
+        positives = set(listed)
         rows = neg.rows[neg.rows["split"] == split]
         targets = list(rows["target_id"])
-        per_split[split] = {"positives": len(positives), "negatives": int(len(rows)),
+        per_split[split] = {"positive_rows": len(listed), "positives": len(positives),
+                            "negatives": int(len(rows)),
                             "matched_targets": len(set(targets)),
                             "unique_triplets": len(set(zip(rows["epitope_canon"],
                                                            rows["hla_canon"],
                                                            rows["cdr3_canon"])))}
+        listed_twice += [{"split": split, "entity_id": e, "times": n}
+                         for e, n in sorted(Counter(listed).items()) if n > 1]
         for entity in sorted(positives - set(targets)):
             unmatched.append({"split": split, "entity_id": entity,
                               "reason": "frozen positive with no negative"})
@@ -1073,14 +1080,16 @@ def _class_balance(sp, neg) -> CheckResult:
     return _result(
         "class_balance", INDEPENDENT,
         "in every split the set of target ids equals the set of frozen positive ids - no "
-        "unpaired positive, no target from outside the set and no target used twice - the "
-        "four counts agree, and no donor serves one pMHC twice",
+        "unpaired positive, no target from outside the set, no target used twice and no "
+        "positive listed twice - the five counts agree, and no donor serves one pMHC twice",
         {"targets_that_do_not_match_the_frozen_positives": unmatched,
          "targets_matched_more_than_once": duplicated,
+         "frozen_positives_listed_more_than_once": listed_twice,
          "donors_used_twice_within_one_pmhc": repeated_donor,
          "splits_whose_counts_disagree": size_mismatch},
         {"per_split": per_split,
-         "compared": "set of negative target_id vs set of frozen Stage 2 positive entity_id"},
+         "compared": "rows and set of frozen Stage 2 positive entity_id vs rows and set of "
+                     "negative target_id, per split"},
     )
 
 

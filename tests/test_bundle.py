@@ -450,3 +450,46 @@ def test_an_infeasible_report_carries_the_code_and_guarantee_level_too(mini):
     feasibility = read(result.path / "reports" / "report.json")["feasibility"]
     assert feasibility["infeasibility"]["code"] == "split_search_exhausted"
     assert feasibility["infeasibility"]["guarantee_level"] == "not proven"
+
+
+def test_reuse_is_refused_when_a_frozen_product_no_longer_matches_its_manifest(mini, bundle):
+    """§2 [H]: reusing a product means standing behind it, so its checksum is recomputed
+    before Stage 3 runs again. A changed product stops the resampling as an input error -
+    no second bundle is written, and nothing is repaired in place (§6.6, §7.2)."""
+    frozen = bundle.path / "stage2" / "atomic_groups.parquet"
+    frozen.write_bytes(frozen.read_bytes() + b"\0")
+    out = mini.parent / "runs2"
+    with pytest.raises(InputError, match="stage2/atomic_groups.parquet"):
+        run(mini / "config.yaml", out, mini / "resources", reuse=bundle.path)
+    assert not out.exists() or not list(out.iterdir())
+
+
+def test_reuse_is_refused_without_a_manifest_to_verify_against(mini, bundle):
+    """A bundle with no manifest cannot vouch for its own products, so it is not a source to
+    resample from (§2, §8.1)."""
+    (bundle.path / "manifest.json").unlink()
+    with pytest.raises(InputError, match="no manifest.json"):
+        run(mini / "config.yaml", mini.parent / "runs2", mini / "resources", reuse=bundle.path)
+
+
+def test_two_runs_in_the_same_second_never_share_a_directory(mini, monkeypatch):
+    """§8.1 [H]: an uncertified run must not be mistaken for a publishable one. Runs over the
+    same inputs and configuration within one second would otherwise be given the same
+    directory, where the second overwrites the first's products and a failed run could be
+    left holding a certified run's `datasets/`."""
+    monkeypatch.setattr(run_module, "_run_id", lambda validation, resample=False: "FIXED")
+    first = built(mini)
+    assert (first.run_id, first.path.name) == ("FIXED", "FIXED")
+
+    def no_negatives(cfg, cur, sp):
+        raise RuntimeError("a defect in Stage 3")
+
+    monkeypatch.setattr(run_module, "sample_negatives", no_negatives)
+    second = built(mini)
+    assert (second.status, second.run_id) == ("failed", "FIXED-2")
+    assert second.path != first.path and second.path.name == "FIXED-2"
+    # the failed run holds no datasets, and the certified one still holds its own
+    assert not (second.path / "datasets").exists()
+    assert (first.path / "datasets" / "train.csv").is_file()
+    assert read(first.path / "manifest.json")["run_id"] == "FIXED"
+    assert read(second.path / "manifest.json")["run_id"] == "FIXED-2"

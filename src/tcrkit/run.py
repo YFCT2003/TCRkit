@@ -124,10 +124,14 @@ def run(config_path: Path, out_dir: Path, resources_root: Path = Path("resources
     sp: Split | None = None
     reuse_record = None
     if reuse is not None:
-        cur, sp, reuse_record = _reuse(Path(reuse), validation, run_id)
+        cur, sp, reuse_record = _reuse(Path(reuse), validation)
 
-    root = Path(out_dir) / run_id
-    root.mkdir(parents=True, exist_ok=True)
+    root, run_id = _fresh_bundle(Path(out_dir), run_id)
+    if reuse_record is not None:
+        # §6.6: a resampling run is a new sampling product identity, not an amendment - and
+        # it is the identity of the directory this run actually got.
+        reuse_record["sampling_product"] = {
+            "run_id": run_id, "sampling_seed": cfg.random.sampling_seed}
     write_yaml(resolved_config(cfg), root / "resolved_config.yaml")
     write_json({"inputs": validation.assets}, root / "inputs.json")
 
@@ -200,6 +204,24 @@ def audit_run(run_dir: Path) -> AuditReport:
 
 
 # --- the bundle -------------------------------------------------------------------------
+
+
+def _fresh_bundle(out_dir: Path, run_id: str) -> tuple[Path, str]:
+    """A directory of this run's own, and the run id that matches it.
+
+    Two runs over the same inputs and configuration in the same second would otherwise be
+    given the same directory, where the second would overwrite the first's products and a
+    failed run could inherit a certified run's `datasets/` - which §8.1 [H] forbids, since
+    an uncertified run's files must never be mistaken for a publishable product. A run
+    never writes into an existing directory: it takes the next free name instead.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    unique, nth = run_id, 1
+    while (out_dir / unique).exists():
+        nth += 1
+        unique = f"{run_id}-{nth}"
+    (out_dir / unique).mkdir()
+    return out_dir / unique, unique
 
 
 def _run_id(validation: Validation, resample: bool = False) -> str:
@@ -317,7 +339,7 @@ def _status_of(root: Path) -> str:
     return read_json(manifest).get("status", "") if manifest.is_file() else ""
 
 
-def _reuse(source: Path, validation: Validation, run_id: str) -> tuple[Curation, Split, dict]:
+def _reuse(source: Path, validation: Validation) -> tuple[Curation, Split, dict]:
     """Read a previous run's frozen Stage 1 and Stage 2 products for a new sampling run.
 
     Only Stage 3 and the audit are rerun; the curation and the split are reused exactly as
@@ -328,6 +350,11 @@ def _reuse(source: Path, validation: Validation, run_id: str) -> tuple[Curation,
     """
     if not (source / "stage2" / "positive_split_plan.parquet").is_file():
         raise InputError(f"{source}: no frozen Stage 2 product to reuse")
+    if not (source / "manifest.json").is_file():
+        raise InputError(
+            f"{source}: no manifest.json, so the frozen products cannot be verified; "
+            "Stage 1 and Stage 2 may only be reused from a complete run bundle"
+        )
     wanted = resolved_config(validation.config)
     found = resolved_config(_config_of(source))
     differing = sorted(_differences(found, wanted) - {("random", "sampling_seed")})
@@ -344,24 +371,41 @@ def _reuse(source: Path, validation: Validation, run_id: str) -> tuple[Curation,
             f"{source}: it was produced from different input files; Stage 1 and Stage 2 "
             "products may only be reused with the inputs they were curated from"
         )
+    manifest = read_json(source / "manifest.json")
+    reused_files = _verify_frozen(source, manifest)
     cur, sp = _read_stage1(source), _read_stage2(source)
     record = {
-        "source_run": read_json(source / "manifest.json").get("run_id", source.name)
-        if (source / "manifest.json").is_file() else source.name,
+        "source_run": manifest.get("run_id", source.name),
         "source_path": str(source),
         "reused_stages": ["stage1", "stage2"],
-        "reused_files": {
-            path.relative_to(source).as_posix(): sha256_file(path)
-            for path in sorted((source / "stage1").glob("*")) + sorted((source / "stage2").glob("*"))
-            if path.is_file()
-        },
-        # §6.6: a resampling run is a new sampling product identity, not an amendment.
-        "sampling_product": {"run_id": run_id,
-                             "sampling_seed": validation.config.random.sampling_seed},
+        "reused_files": reused_files,
+        "verified_against": "the source bundle's manifest.json, by recomputed sha256",
         "note": "Stage 1 and Stage 2 were not recomputed; Stage 3 and the audit ran again on "
                 "these frozen products (§2 [H], §6.6)",
     }
     return cur, sp, record
+
+
+def _verify_frozen(source: Path, manifest: dict) -> dict[str, str]:
+    """The frozen Stage 1 and Stage 2 files are still the ones the source run committed.
+
+    Reusing a product means standing behind it, so its checksum is recomputed and compared
+    with the manifest that recorded it. A product that changed, or that the manifest names
+    and is now gone, is an input error: the resampling does not start, and no bundle is
+    written (§2 [H], §7.2, §9).
+    """
+    recorded = {name: entry["sha256"] for name, entry in manifest["files"].items()
+                if name.startswith(("stage1/", "stage2/"))}
+    found = {path.relative_to(source).as_posix(): sha256_file(path)
+             for stage in ("stage1", "stage2")
+             for path in sorted((source / stage).glob("*")) if path.is_file()}
+    altered = sorted(name for name, digest in recorded.items() if found.get(name) != digest)
+    if altered:
+        raise InputError(
+            f"{source}: its frozen products no longer match its manifest.json at "
+            f"{', '.join(altered)}; Stage 1 and Stage 2 may only be reused unchanged"
+        )
+    return found
 
 
 def _differences(left: dict, right: dict, path: tuple = ()) -> set[tuple]:

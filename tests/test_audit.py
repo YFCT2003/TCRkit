@@ -225,6 +225,23 @@ def test_a_wrong_tier_is_rejected_and_located(products):
     assert found["recorded"] == [1, "cross_mhc_class"] and found["recomputed"][0] != 1
 
 
+def test_a_positive_listed_twice_in_the_frozen_split_is_rejected(products):
+    """§6.6 / §6.4 L6: one negative per positive **row**. A positive listed twice would be
+    matched by a single negative and still look 1:1 as a set, while the exported datasets
+    would carry two positive rows against one negative - so the rows are counted too."""
+    positives = products.sp.positives
+    doubled = pd.concat([positives, positives.iloc[[0]]], ignore_index=True)
+    report = dataclasses.replace(
+        products, sp=dataclasses.replace(products.sp, positives=doubled)).audited()
+    assert "class_balance" in failures(report) and report.status == FAILED
+    listed = violations(report, "class_balance")["frozen_positives_listed_more_than_once"]
+    assert listed["listed"][0]["entity_id"] == positives.iloc[0]["entity_id"]
+    assert listed["listed"][0]["times"] == 2
+    (check,) = [c for c in report.checks if c.name == "class_balance"]
+    counts = check.evidence["per_split"][positives.iloc[0]["split"]]
+    assert counts["positive_rows"] != counts["negatives"]
+
+
 def test_equal_counts_with_different_target_sets_are_rejected(products):
     """§6.4 L6 / §6.6 (ruling 2 of spec.md §2c): the bijection is compared as **sets** against
     the frozen Stage 2 positives, so a run whose four counts agree but whose targets are the

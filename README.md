@@ -29,8 +29,12 @@ input errors stop before a run starts: no run status or certificate is produced.
 
 `tcrkit sample --reuse RUN` reads that run's frozen Stage 1 and Stage 2 products and reruns the
 negative sampling and the audit alone, writing a new run bundle that records where it reused from.
-It is refused unless the inputs are the ones that run was curated from and the configuration is the
-same apart from `random.sampling_seed` — the one key a resampling may change.
+It is refused unless the inputs are the ones that run was curated from, the configuration is the
+same apart from `random.sampling_seed` — the one key a resampling may change — and the frozen Stage 1
+and Stage 2 files still match the checksums in the source run's `manifest.json`.
+
+A run never writes into an existing run's directory: two runs over the same inputs and configuration
+within one second take `<run_id>` and `<run_id>-2`, so no run can overwrite another's products.
 
 `tcrkit validate` checks, in order: the configuration (closed key set, spec §9); the pinned
 IPD-IMGT/HLA release; the structure of both input manifests; then each input file's sha256 and
