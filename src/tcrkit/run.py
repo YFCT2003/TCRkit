@@ -23,6 +23,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import shutil
 import time
 import traceback
 from dataclasses import dataclass
@@ -32,7 +33,13 @@ import pandas as pd
 import yaml
 
 from tcrkit import report
-from tcrkit.audit import FAILED, AuditReport, artefact_identity, audit
+from tcrkit.audit import (
+    FAILED,
+    AuditReport,
+    artefact_identity,
+    audit,
+    export_consistency,
+)
 from tcrkit.config import Config, config_from_resolved, load_config, resolved_config
 from tcrkit.curation import Curation, curate
 from tcrkit.io import (
@@ -62,6 +69,26 @@ EXIT_CODE = {"certified_pass": 0, "certified_pass_with_warnings": 0, INFEASIBLE:
 _EVIDENCE_TUPLES = ("final_positive_rejections", "as_donor_rejections")
 _NEGATIVE_TUPLES = ("donor_evidence_ids", "donor_class_set", "donor_allele_set",
                     "donor_antigen_set")
+
+# Every file an audit of a finished bundle reads to recompute the §7.1 checks. A bundle
+# missing any of them cannot be audited, and saying which one is missing is the whole of the
+# answer a user needs (§7.2, §8.1).
+FROZEN_PRODUCTS = (
+    "resolved_config.yaml",
+    "inputs.json",
+    "stage1/evidence.parquet",
+    "stage1/exposure.parquet",
+    "stage1/coverage.parquet",
+    "stage1/data_retention.json",
+    "stage1/exposure_report.json",
+    "stage2/positive_split_plan.parquet",
+    "stage2/donor_allocation.parquet",
+    "stage2/atomic_groups.parquet",
+    "stage2/feasibility_report.json",
+    "stage2/isolation_report.json",
+    "stage3/negative_assignments.parquet",
+    "stage3/negative_sampling.json",
+)
 
 
 @dataclass(frozen=True)
@@ -164,6 +191,16 @@ def run(config_path: Path, out_dir: Path, resources_root: Path = Path("resources
     if certified:
         report.write_datasets(table, root / "datasets")
         write_table(table, root / "datasets" / "metadata.parquet")
+        # What is published must be the frozen products themselves, so the export is checked
+        # once it exists - the only point at which it can be. A disagreement withdraws the
+        # certification and the datasets go with it: an uncertified run has none (§8.1 [H]).
+        exported = export_consistency(root, sp, neg)
+        audit_report = dataclasses.replace(
+            audit_report, checks=(*audit_report.checks, exported),
+            status=audit_report.status if exported.passed else FAILED)
+        if not exported.passed:
+            shutil.rmtree(root / "datasets")
+            certified = False
     return _finish(root, run_id, audit_report.status, cfg, validation, cur=cur, sp=sp,
                    neg=neg, table=table if certified else None, audit_report=audit_report,
                    reuse=reuse_record,
@@ -187,18 +224,35 @@ def audit_run(run_dir: Path) -> AuditReport:
             f"{run_dir}: no Stage 3 product to audit"
             + (f": the run ended as {status}" if status else "")
         )
-    cfg = _config_of(run_dir)
-    cur = _read_stage1(run_dir)
-    sp = _read_stage2(run_dir)
-    neg = _read_stage3(run_dir)
-    inputs = read_json(run_dir / "inputs.json")["inputs"]
+    missing = [name for name in FROZEN_PRODUCTS if not (run_dir / name).is_file()]
+    if missing:
+        raise InputError(
+            f"{run_dir}: incomplete run bundle: missing {', '.join(missing)}; "
+            "an audit recomputes the hard conditions from the frozen products alone (§7.1)"
+        )
+    try:
+        cfg = _config_of(run_dir)
+        cur = _read_stage1(run_dir)
+        sp = _read_stage2(run_dir)
+        neg = _read_stage3(run_dir)
+        inputs = read_json(run_dir / "inputs.json")["inputs"]
+    except (KeyError, AttributeError, TypeError) as e:
+        # Each file is there and parses, but it does not hold what a stage product holds: a
+        # locatable input error, never a crash and never a silent pass (§7.2, §8.1).
+        raise InputError(f"{run_dir}: its frozen products cannot be read as a run bundle: "
+                         f"{type(e).__name__}: {e}") from e
     report_ = audit(cfg, cur, sp, neg, inputs)
     if not (run_dir / "manifest.json").is_file():
         return report_
-    # Only an existing bundle can be checked against its manifest: when a run is built the
-    # files are written after the audit. Here it is the one check that can tell a product
-    # replaced after certification from one that was not (§7.1, §8.1).
-    checks = (*report_.checks, artefact_identity(run_dir))
+    # Only an existing bundle can be checked against its manifest and against the datasets it
+    # exported: when a run is built both are written after the audit. Here they are what can
+    # tell a product replaced after certification from one that was not (§7.1, §8.1).
+    try:
+        bundle_checks = (artefact_identity(run_dir), export_consistency(run_dir, sp, neg))
+    except (OSError, ValueError, KeyError) as e:
+        raise InputError(f"{run_dir / 'manifest.json'}: cannot be read as a run manifest, "
+                         f"so the bundle cannot be checked against it: {e}") from e
+    checks = (*report_.checks, *bundle_checks)
     status = FAILED if any(not c.passed for c in checks) else report_.status
     return dataclasses.replace(report_, checks=checks, status=status)
 
@@ -330,8 +384,14 @@ def _read_stage3(root: Path) -> Negatives:
 
 
 def _config_of(root: Path) -> Config:
-    return config_from_resolved(
-        yaml.safe_load((root / "resolved_config.yaml").read_text(encoding="utf-8")))
+    path = root / "resolved_config.yaml"
+    try:
+        echoed = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        raise InputError(f"{path}: cannot be read as a resolved configuration: {e}") from e
+    if not isinstance(echoed, dict):
+        raise InputError(f"{path}: not a resolved configuration (expected a mapping)")
+    return config_from_resolved(echoed)
 
 
 def _status_of(root: Path) -> str:

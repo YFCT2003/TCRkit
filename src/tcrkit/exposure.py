@@ -317,7 +317,12 @@ def exposure_report(exposure: pd.DataFrame, coverage: pd.DataFrame,
     distribution, and the sources degraded or excluded with the reason why."""
     reference = evidence[evidence["role"] == "reference_model"].set_index("evidence_id")
     models = {}
-    for model, rows in coverage.groupby("model", sort=True):
+    # A reference model may supply no records at all - every asset of its manifest empty -
+    # which leaves the coverage table without even its columns, and this report with no
+    # model to describe. That is a Reference Universe without Development Exposure, not an
+    # error (§4.8, §5.1).
+    by_model = coverage.groupby("model", sort=True) if not coverage.empty else []
+    for model, rows in by_model:
         exposures = exposure[exposure["model"] == model]
         by_split = {}
         for role, split_rows in exposures.groupby("role", sort=True):

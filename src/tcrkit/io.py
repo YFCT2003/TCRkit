@@ -212,8 +212,16 @@ def write_table(frame: pd.DataFrame, path: Path) -> Path:
 
 
 def read_table(path: Path) -> pd.DataFrame:
-    """Read back a frozen stage product. Nothing here recomputes it (§7.1)."""
-    return pd.read_parquet(path)
+    """Read back a frozen stage product. Nothing here recomputes it (§7.1).
+
+    A product that is absent or unreadable is an input error naming the file: an audit or a
+    resampling reads a bundle the way a run reads its inputs, and a corrupt bundle must say
+    which file it could not read rather than raise whatever the reader raised (§7.2, §8.1).
+    """
+    try:
+        return pd.read_parquet(path)
+    except (OSError, ValueError) as e:      # pyarrow's ArrowInvalid is a ValueError
+        raise InputError(f"{path}: cannot be read as a stored table: {e}") from e
 
 
 def write_json(data: dict, path: Path) -> Path:
@@ -225,7 +233,11 @@ def write_json(data: dict, path: Path) -> Path:
 
 
 def read_json(path: Path) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    """Read back a report or a frozen dict product; an unreadable one names itself."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:      # JSONDecodeError and UnicodeDecodeError both
+        raise InputError(f"{path}: cannot be read as JSON: {e}") from e
 
 
 def write_yaml(data: dict, path: Path) -> Path:

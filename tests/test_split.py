@@ -15,6 +15,7 @@ import pytest
 
 from conftest import (
     A2,
+    NEUTRAL_REFERENCE,
     edit_json,
     edit_yaml,
     ref_row,
@@ -41,10 +42,6 @@ pytestmark = pytest.mark.stage
 DONOR_ROWS = [row(cdr3, "NLVPMVATVK") for cdr3 in
               ("CASSQQQQQQQQF", "CASSKKKKKKKKF", "CASSHHHHHHHHF",
                "CASSGGGGGGGGF", "CASSIIIIIIIIF", "CASSLLLLLLLLF")]
-
-# A reference record that constrains nothing: an artificial negative (so no PKB relation,
-# 4.1.6) in the `test` split (so no Development Exposure, 4.8), on an epitope of its own.
-NEUTRAL_REFERENCE = ref_row("CASSNNNNNNNNF", "AAAAAAAAA", label=0)
 
 # A corpus that admits a legal split: one epitope in two Atomic Groups, so it can be seen in
 # Training and appear in Internal, and a second epitope for External.

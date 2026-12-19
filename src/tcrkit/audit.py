@@ -88,6 +88,18 @@ _CAP = 50
 # Rows of one distance block; only the block is held in memory at a time.
 _BLOCK = 256
 
+# The exported columns this module compares with the frozen products, written out here
+# rather than imported from the export module it judges (§7.1, §8.2).
+EXPORTED_COLUMNS = ("Epitope", "HLA", "CDR3beta", "Label")
+EXPORTED_LINEAGE = ("target_id", "tier", "tier_name", "phase", "donor_used_count",
+                    "donor_evidence_ids")
+EXPORT_VERIFIED = (
+    "every exported row is a row of the frozen Stage 2 or Stage 3 product and every frozen "
+    "row was exported - the same first four columns, label and content-derived identity - "
+    "and the metadata sidecar carries each example's entity, Atomic Group and, for a "
+    "generated negative, the lineage the product recorded"
+)
+
 NEAR_METHOD = (
     "blocked exhaustive pairwise Levenshtein (rapidfuzz.process.cdist with an early-exit "
     "cutoff) over every pair the constraint covers, plus set intersection for distance 0; "
@@ -272,6 +284,138 @@ def artefact_identity(run_dir: Path) -> CheckResult:
          "note": "an input that has moved cannot be rechecked and is reported here, not "
                  "counted as a mismatch; the manifest keeps its checksum either way"},
     )
+
+
+def export_consistency(run_dir: Path, sp, neg) -> CheckResult:
+    """§7.1 / §8.1 [H], export side: the three CSVs and the metadata sidecar are the frozen
+    Stage 2 and Stage 3 products, row for row (`input_only`).
+
+    `artefact_identity` above shows a file is the file the manifest names; this shows the
+    content is the content the products hold - the same rows, the same first four columns and
+    label, the same identities and Atomic Group, and, on every generated negative, the same
+    lineage (§6.6, §8.2). Neither the exporter nor its column lists are read here: the
+    expected rows are rebuilt from the products, and the columns compared are named in this
+    module. Like `artefact_identity` this belongs to an audit of an existing bundle, since a
+    run writes its datasets after the audit has passed.
+    """
+    datasets = Path(run_dir) / "datasets"
+    if not datasets.is_dir():
+        return _result(
+            "export_consistency", INPUT_ONLY, EXPORT_VERIFIED, {},
+            {"note": "this run exported no dataset, which only a certified run does (§8.1); "
+                     "there is nothing here that could disagree with the products"})
+
+    expected_rows, expected_by_id = _expected_examples(sp, neg)
+    unreadable: list[dict] = []
+    exported_rows: Counter = Counter()
+    exported_by_id: dict[str, dict] = {}
+    per_split: dict[str, dict] = {}
+
+    for split in SPLITS:
+        path = datasets / f"{split}.csv"
+        try:
+            table = pd.read_csv(path, dtype=str, keep_default_na=False)
+            rows = [(split, epitope, hla, cdr3, int(label), example_id)
+                    for epitope, hla, cdr3, label, example_id
+                    in zip(table["Epitope"], table["HLA"], table["CDR3beta"],
+                           table["Label"], table["example_id"])]
+        except (OSError, KeyError, ValueError) as e:
+            unreadable.append({"file": f"datasets/{split}.csv",
+                               "error": f"{type(e).__name__}: {e}"})
+            continue
+        exported_rows.update(rows)
+        per_split[split] = {"csv_rows": len(rows)}
+
+    try:
+        sidecar = pd.read_parquet(datasets / "metadata.parquet")
+        for r in sidecar.to_dict("records"):
+            exported_by_id[str(r["example_id"])] = r
+    except (OSError, KeyError, ValueError) as e:
+        unreadable.append({"file": "datasets/metadata.parquet",
+                           "error": f"{type(e).__name__}: {e}"})
+
+    unexpected = [{"split": row[0], "row": list(row[1:]), "times": n}
+                  for row, n in sorted((exported_rows - expected_rows).items())]
+    unexported = [{"split": row[0], "row": list(row[1:]), "times": n}
+                  for row, n in sorted((expected_rows - exported_rows).items())]
+    disagreeing, not_in_sidecar = [], []
+    for example_id, record in sorted(expected_by_id.items()):
+        found = exported_by_id.get(example_id)
+        if found is None:
+            not_in_sidecar.append({"example_id": example_id, "split": record["split"]})
+            continue
+        fields = [field for field, value in record.items()
+                  if _cell(found.get(field)) != _cell(value)]
+        if fields:
+            disagreeing.append({"example_id": example_id, "split": record["split"],
+                                "fields": fields,
+                                "frozen": {f: record[f] for f in fields},
+                                "exported": {f: found.get(f) for f in fields}})
+    extra_in_sidecar = sorted(set(exported_by_id) - set(expected_by_id))
+
+    for split in per_split:
+        per_split[split].update(
+            positives=int((sp.positives["split"] == split).sum()),
+            negatives=int((neg.rows["split"] == split).sum()),
+            metadata_rows=sum(1 for r in exported_by_id.values() if r.get("split") == split))
+
+    return _result(
+        "export_consistency", INPUT_ONLY, EXPORT_VERIFIED,
+        {"datasets_that_cannot_be_read": unreadable,
+         "exported_rows_no_frozen_product_carries": unexpected,
+         "frozen_rows_that_were_not_exported": unexported,
+         "metadata_rows_that_disagree_with_the_frozen_products": disagreeing,
+         "frozen_examples_missing_from_the_metadata_sidecar": not_in_sidecar,
+         "metadata_rows_no_frozen_product_carries": extra_in_sidecar},
+        {"per_split": per_split,
+         "compared_fields": ["split", *EXPORTED_COLUMNS, "example_id", "entity_id",
+                             "atomic_group_id", *EXPORTED_LINEAGE],
+         "note": "the lineage columns are compared on generated negatives, which are the "
+                 "rows that carry one (§6.6)"},
+    )
+
+
+def _expected_examples(sp, neg) -> tuple[Counter, dict[str, dict]]:
+    """The rows the three CSVs and the sidecar must hold, rebuilt from the frozen products.
+
+    The identity of an exported example is a function of its content (§3.2), so it is
+    recomputed here from the products rather than taken from the export.
+    """
+    group_of = dict(zip(sp.groups["cdr3_canon"], sp.groups["atomic_group_id"]))
+    records: list[dict] = []
+    for p in sp.positives.itertuples(index=False):
+        records.append({"split": p.split, "Epitope": p.epitope_canon, "HLA": p.hla_canon,
+                        "CDR3beta": p.cdr3_canon, "Label": 1, "entity_id": p.entity_id,
+                        "atomic_group_id": p.atomic_group_id})
+    for n in neg.rows.itertuples(index=False):
+        records.append({"split": n.split, "Epitope": n.epitope_canon, "HLA": n.hla_canon,
+                        "CDR3beta": n.cdr3_canon, "Label": 0,
+                        "entity_id": identity.entity_id(n.cdr3_canon, n.epitope_canon,
+                                                        n.hla_canon),
+                        "atomic_group_id": group_of.get(n.cdr3_canon, ""),
+                        **{field: getattr(n, field) for field in EXPORTED_LINEAGE}})
+    rows: Counter = Counter()
+    by_id: dict[str, dict] = {}
+    for record in records:
+        example_id = identity.example_id(record["split"], record["Label"],
+                                         record["CDR3beta"], record["Epitope"],
+                                         record["HLA"])
+        rows[(record["split"], *(record[c] for c in EXPORTED_COLUMNS), example_id)] += 1
+        by_id[example_id] = {**record, "example_id": example_id}
+    return rows, by_id
+
+
+def _cell(value):
+    """One exported or frozen value, in a form the two sides can be compared in."""
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return tuple(str(v) for v in value)
+    if value is None or value is pd.NA or (isinstance(value, float) and np.isnan(value)):
+        return None
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    return str(value)
 
 
 def _digest_of(path: Path) -> str:
@@ -764,8 +908,12 @@ def _reference_exposure(cfg: Config, cur, sp, neg, inputs: list[dict]) -> CheckR
         asset = asset_of.get(evidence_id, "")
         if asset in dev_assets:
             per_model[model_of.get(asset, "")] += 1
+    # A model that supplied no record at all has no exposure conclusion to recompute and no
+    # section in the exposure report; the loss of a model that did supply records is caught
+    # by `historical_split_identities_lost` above, not here (§4.8, §8.2).
+    with_evidence = set(reference["namespace"])
     declared = {a["namespace"]: a["coverage_status"] for a in inputs
-                if a["role"] == "reference_model"}
+                if a["role"] == "reference_model" and a["namespace"] in with_evidence}
     status = {model: ("partial" if value == "verified_complete" and per_model[model]
                       else value) for model, value in declared.items()}
     reported = {model: m["coverage_status"] for model, m in cur.exposure_report["models"].items()}
@@ -773,6 +921,13 @@ def _reference_exposure(cfg: Config, cur, sp, neg, inputs: list[dict]) -> CheckR
                        "reported": reported.get(model),
                        "unverifiable_development_records": per_model[model]}
                       for model, value in sorted(status.items()) if reported.get(model) != value]
+    # The other direction: a model the report gives a coverage status that no declared
+    # reference model with evidence of its own accounts for (§4.8, §8.2).
+    wrong_coverage += [{"model": model, "declared": None, "recomputed": None,
+                        "reported": value, "unverifiable_development_records": 0,
+                        "note": "the exposure report describes a coverage status for a "
+                                "model with no declared reference evidence of its own"}
+                       for model, value in sorted(reported.items()) if model not in status]
     verified = sorted(model for model, value in status.items() if value == "verified_complete")
     claimed = sorted(cur.exposure_report["verified_complete_models"])
     overclaimed = sorted(set(claimed) - set(verified))

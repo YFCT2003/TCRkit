@@ -71,9 +71,14 @@ direct pairwise comparison of every pair the constraints cover, the four exposur
 the PKB exclusion and the 1:1 bijection compared as **sets** — and reports the independence level of
 each check, together with what a check does *not* recompute. `tcrkit audit --run` additionally
 rechecks every file of the bundle, and every input still in place, against the checksums in
-`manifest.json`, which is what tells a product replaced after certification from one that was not.
-It is read-only: it repairs nothing, and a failed check ends the run as `failed`, to be fixed by
-rerunning Stage 3 on the frozen upstream products rather than by patching a product.
+`manifest.json`, which is what tells a product replaced after certification from one that was not,
+and compares the three CSVs and the sidecar with the frozen products row by row — the first four
+columns, the label, the identities, the Atomic Group and every negative's lineage — so that an
+export agreeing in shape but not in content is rejected and located. A bundle that is missing a
+stage product, or whose Parquet or JSON cannot be read, ends in an input error naming the file
+(exit code 4); it is never a silent pass. The audit is read-only: it repairs nothing, and a failed
+check ends the run as `failed`, to be fixed by rerunning Stage 3 on the frozen upstream products
+rather than by patching a product.
 
 Terminal status, as recorded in every artefact: `certified_pass`, `certified_pass_with_warnings`,
 `infeasible` or `failed`. **Only a certified run writes `datasets/`**; an infeasible or failed run
