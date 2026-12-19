@@ -326,10 +326,21 @@ def export_consistency(run_dir: Path, sp, neg) -> CheckResult:
         exported_rows.update(rows)
         per_split[split] = {"csv_rows": len(rows)}
 
+    sidecar_rows = 0
+    repeated_ids: list[dict] = []
     try:
         sidecar = pd.read_parquet(datasets / "metadata.parquet")
-        for r in sidecar.to_dict("records"):
-            exported_by_id[str(r["example_id"])] = r
+        records = sidecar.to_dict("records")
+        sidecar_rows = len(records)
+        for r in records:
+            example_id = str(r["example_id"])
+            # The sidecar is keyed by `example_id` below, so a repeated one would be
+            # overwritten and vanish from the comparison. §3.2 [H] makes the identity unique;
+            # a repetition is reported here rather than silently collapsed.
+            if example_id in exported_by_id:
+                repeated_ids.append({"example_id": example_id,
+                                     "split": _cell(r.get("split"))})
+            exported_by_id[example_id] = r
     except (OSError, KeyError, ValueError) as e:
         unreadable.append({"file": "datasets/metadata.parquet",
                            "error": f"{type(e).__name__}: {e}"})
@@ -352,6 +363,11 @@ def export_consistency(run_dir: Path, sp, neg) -> CheckResult:
                                 "frozen": {f: record[f] for f in fields},
                                 "exported": {f: found.get(f) for f in fields}})
     extra_in_sidecar = sorted(set(exported_by_id) - set(expected_by_id))
+    # The row count itself, not only the identities: a sidecar holding one example twice is
+    # the same length as the products only if another is missing (§8.2).
+    wrong_row_count = ([] if unreadable or sidecar_rows == len(expected_by_id) else
+                       [{"metadata_rows": sidecar_rows,
+                         "frozen_examples": len(expected_by_id)}])
 
     for split in per_split:
         per_split[split].update(
@@ -366,8 +382,12 @@ def export_consistency(run_dir: Path, sp, neg) -> CheckResult:
          "frozen_rows_that_were_not_exported": unexported,
          "metadata_rows_that_disagree_with_the_frozen_products": disagreeing,
          "frozen_examples_missing_from_the_metadata_sidecar": not_in_sidecar,
-         "metadata_rows_no_frozen_product_carries": extra_in_sidecar},
-        {"per_split": per_split,
+         "metadata_rows_no_frozen_product_carries": extra_in_sidecar,
+         "metadata_rows_with_a_repeated_example_id": repeated_ids,
+         "metadata_row_count_that_disagrees_with_the_frozen_products": wrong_row_count},
+        {"metadata_rows_read": sidecar_rows,
+         "frozen_examples": len(expected_by_id),
+         "per_split": per_split,
          "compared_fields": ["split", *EXPORTED_COLUMNS, "example_id", "entity_id",
                              "atomic_group_id", *EXPORTED_LINEAGE],
          "note": "the lineage columns are compared on generated negatives, which are the "

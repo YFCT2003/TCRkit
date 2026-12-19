@@ -29,7 +29,7 @@ from conftest import (
     write_reference,
 )
 from tcrkit import run as run_module
-from tcrkit.io import InputError, sha256_file
+from tcrkit.io import InputError, sha256_file, write_table
 from tcrkit.run import FROZEN_PRODUCTS, audit_run, run
 from tcrkit.split import SPLITS
 
@@ -521,12 +521,35 @@ def test_an_incomplete_or_corrupt_bundle_is_a_locatable_input_error(mini):
             audit_run(bundle.path)
         path.write_bytes(keep)
 
-    for name in ("stage1/coverage.parquet", "stage2/atomic_groups.parquet", "inputs.json"):
+    # `manifest.json` among them: a bundle without one cannot be checked against it, and a
+    # run writes one whatever its terminal status, so its absence is an incomplete bundle -
+    # never a bundle to audit without the artefact and export checks.
+    for name in ("stage1/coverage.parquet", "stage2/atomic_groups.parquet", "inputs.json",
+                 "manifest.json"):
         path = bundle.path / name
         keep = path.read_bytes()
         path.unlink()
-        with pytest.raises(InputError, match=name):
+        with pytest.raises(InputError, match=f"missing {name}|missing .*, {name}"):
             audit_run(bundle.path)
         path.write_bytes(keep)
 
     assert audit_run(bundle.path).status == bundle.status   # and it is readable again
+
+
+def test_a_metadata_sidecar_that_repeats_an_example_is_rejected(mini):
+    """§3.2 [H] / §8.2: `example_id` identifies an exported example, so the sidecar carries
+    each one once. A repeated row is reported, not collapsed into the row it duplicates: the
+    audit compares the row count as well as the identities."""
+    bundle = acceptance_run(mini)
+    sidecar = bundle.path / "datasets" / "metadata.parquet"
+    table = pd.read_parquet(sidecar)
+    write_table(pd.concat([table, table.iloc[[0]]], ignore_index=True), sidecar)
+
+    report = audit_run(bundle.path)
+    assert report.status == "failed"
+    (found,) = [c for c in report.checks if c.name == "export_consistency"]
+    violations = found.evidence["violations"]
+    assert violations["metadata_rows_with_a_repeated_example_id"]["listed"] == [
+        {"example_id": table["example_id"][0], "split": table["split"][0]}]
+    assert violations["metadata_row_count_that_disagrees_with_the_frozen_products"][
+        "listed"] == [{"metadata_rows": len(table) + 1, "frozen_examples": len(table)}]

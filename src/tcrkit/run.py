@@ -74,6 +74,7 @@ _NEGATIVE_TUPLES = ("donor_evidence_ids", "donor_class_set", "donor_allele_set",
 # missing any of them cannot be audited, and saying which one is missing is the whole of the
 # answer a user needs (§7.2, §8.1).
 FROZEN_PRODUCTS = (
+    "manifest.json",
     "resolved_config.yaml",
     "inputs.json",
     "stage1/evidence.parquet",
@@ -213,8 +214,10 @@ def audit_run(run_dir: Path) -> AuditReport:
 
     The configuration comes from the run's own `resolved_config.yaml`, the inputs from its
     frozen `inputs.json` and the products from its stage directories; the production report
-    is never read, so the audit is producible without it (§8.1). A bundle that has a
-    manifest is additionally checked against it, file by recomputed checksum.
+    is never read, so the audit is producible without it (§8.1). The bundle is additionally
+    checked against its `manifest.json`, file by recomputed checksum, and its exported
+    datasets against the frozen products: a bundle without a manifest is incomplete and is
+    refused rather than audited, since a run writes one whatever its terminal status.
     """
     run_dir = Path(run_dir)
     negatives = run_dir / "stage3" / "negative_assignments.parquet"
@@ -242,11 +245,11 @@ def audit_run(run_dir: Path) -> AuditReport:
         raise InputError(f"{run_dir}: its frozen products cannot be read as a run bundle: "
                          f"{type(e).__name__}: {e}") from e
     report_ = audit(cfg, cur, sp, neg, inputs)
-    if not (run_dir / "manifest.json").is_file():
-        return report_
-    # Only an existing bundle can be checked against its manifest and against the datasets it
-    # exported: when a run is built both are written after the audit. Here they are what can
-    # tell a product replaced after certification from one that was not (§7.1, §8.1).
+    # Every finished run writes a manifest, whatever its terminal status, so a bundle without
+    # one is incomplete and was rejected above - it is never audited without the two checks
+    # below. When a run is built both the manifest and the datasets are written after the
+    # audit, which is why these two belong here and not in `audit()`: they are what can tell a
+    # product replaced after certification from one that was not (§7.1, §8.1).
     try:
         bundle_checks = (artefact_identity(run_dir), export_consistency(run_dir, sp, neg))
     except (OSError, ValueError, KeyError) as e:
