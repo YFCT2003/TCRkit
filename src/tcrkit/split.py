@@ -437,11 +437,13 @@ def _internal_capacity(by_epitope: dict[str, dict[str, int]], internal_epitopes:
     group is the least that can be left behind. Deducting it keeps this an upper bound, which
     is what a necessary condition needs to stay sound.
 
-    `enough` is a (positives, epitopes) pair at which the count may stop. A caller that only
-    asks whether the bound *reaches* a minimum gets the same verdict from a count that stops
-    there, and the pair returned is then a part of the bound rather than the whole of it - so
-    only `_rest_is_viable` passes it, and the necessary conditions, which report the bound
-    itself as evidence, never do ([E], §12 L13).
+    `enough` is a (positives, epitopes) pair at which the count may stop. The pair returned
+    is then a part of the bound rather than the whole of it, which is sound for asking
+    whether the bound *reaches* a minimum and unsound as a value - a truncated bound in a
+    necessary condition would be a false proof (§5.4.1 [H]). Only `_capacity_reaches` passes
+    it, and it returns the verdict rather than the pair, so no caller can hold a truncated
+    bound; `_capacity`, which the necessary conditions read, cannot truncate at all
+    ([E], §12 L13).
     """
     capacity, epitopes = 0, set()
     for epitope in sorted(internal_epitopes):
@@ -461,8 +463,7 @@ def _internal_capacity(by_epitope: dict[str, dict[str, int]], internal_epitopes:
 
 
 def _capacity(structure: _Structure, without: set[str] = frozenset(),
-              confined: set[str] = frozenset(),
-              enough: tuple[int, int] | None = None) -> tuple[int, set[str]]:
+              confined: set[str] = frozenset()) -> tuple[int, set[str]]:
     """`_internal_capacity` over this corpus' structure.
 
     The two ways of taking a group away from Internal are *not* interchangeable:
@@ -475,7 +476,22 @@ def _capacity(structure: _Structure, without: set[str] = frozenset(),
     understate Internal's capacity; in a necessary condition that is a false proof (§5.4.1).
     """
     return _internal_capacity(structure.by_epitope, structure.internal_epitopes,
-                              structure.exposed_groups | confined, without, enough)
+                              structure.exposed_groups | confined, without)
+
+
+def _capacity_reaches(structure: _Structure, without: set[str], min_positives: int,
+                      min_epitopes: int) -> bool:
+    """Whether `_capacity` reaches those minimums, counted only until it does.
+
+    The construction asks this of every remaining unit at every step, where only the verdict
+    is wanted; stopping at the minimum gives the same verdict for a fraction of the work.
+    The truncated bound stays inside this function, so it can never be read as the bound
+    itself (§5.4.1 [H], §12 L13).
+    """
+    capacity, epitopes = _internal_capacity(
+        structure.by_epitope, structure.internal_epitopes, structure.exposed_groups, without,
+        enough=(min_positives, min_epitopes))
+    return capacity >= min_positives and len(epitopes) >= min_epitopes
 
 
 def _n4(positives: pd.DataFrame, structure: _Structure, min_positives: int,
@@ -838,9 +854,7 @@ def _rest_is_viable(structure: _Structure, external_groups: set[str],
                                            for group in external_groups)
     if rest < 2 * min_positives:
         return False
-    capacity, epitopes = _capacity(structure, external_groups,
-                                   enough=(min_positives, min_epitopes))
-    if capacity < min_positives or len(epitopes) < min_epitopes:
+    if not _capacity_reaches(structure, external_groups, min_positives, min_epitopes):
         return False
     reachable = 0
     for groups in structure.by_epitope.values():
