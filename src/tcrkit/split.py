@@ -115,6 +115,7 @@ class _Structure:
     internal_epitopes: set[str]                 # epitopes that can appear in Internal at all
     by_epitope: dict[str, dict[str, int]]       # epitope -> Atomic Group -> positive count
     group_positives: dict[str, int]             # Atomic Group -> positive count
+    total_positives: int                        # = sum(group_positives.values())
 
 
 @dataclass(frozen=True)
@@ -154,13 +155,15 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
     exposed_groups = {group_of[seq] for seq in blocked["cdr3"] if seq in group_of}
 
     by_epitope = _by_epitope(positives)
+    group_positives = {group: int(n) for group, n
+                       in positives.groupby("atomic_group_id").size().items()}
     structure = _Structure(
         units=_placement_units(positives, group_of, blocked, exposed_groups, k_epitope),
         exposed_groups=exposed_groups,
         internal_epitopes=_internal_epitopes(by_epitope, exposed_groups),
         by_epitope=by_epitope,
-        group_positives={group: int(n) for group, n
-                         in positives.groupby("atomic_group_id").size().items()},
+        group_positives=group_positives,
+        total_positives=sum(group_positives.values()),
     )
     minimums = cfg.split.minimum_sizes
     conditions = _necessary_conditions(positives, donors, cur.pkb, minimums, structure)
@@ -423,8 +426,8 @@ def _by_epitope(positives: pd.DataFrame) -> dict[str, dict[str, int]]:
 
 
 def _internal_capacity(by_epitope: dict[str, dict[str, int]], internal_epitopes: set[str],
-                       exposed_groups: set[str],
-                       without: set[str]) -> tuple[int, set[str]]:
+                       exposed_groups: set[str], without: set[str],
+                       enough: tuple[int, int] | None = None) -> tuple[int, set[str]]:
     """An upper bound on the positives and epitopes Internal can hold without those groups.
 
     Only positives whose epitope can be seen in Training at all are counted, and of those
@@ -433,9 +436,17 @@ def _internal_capacity(by_epitope: dict[str, dict[str, int]], internal_epitopes:
     some group is already confined there that one serves, and otherwise the smallest movable
     group is the least that can be left behind. Deducting it keeps this an upper bound, which
     is what a necessary condition needs to stay sound.
+
+    `enough` is a (positives, epitopes) pair at which the count may stop. A caller that only
+    asks whether the bound *reaches* a minimum gets the same verdict from a count that stops
+    there, and the pair returned is then a part of the bound rather than the whole of it - so
+    only `_rest_is_viable` passes it, and the necessary conditions, which report the bound
+    itself as evidence, never do ([E], §12 L13).
     """
     capacity, epitopes = 0, set()
     for epitope in sorted(internal_epitopes):
+        if enough is not None and capacity >= enough[0] and len(epitopes) >= enough[1]:
+            break
         present = {g: n for g, n in by_epitope.get(epitope, {}).items() if g not in without}
         movable = {g: n for g, n in present.items() if g not in exposed_groups}
         if not movable:
@@ -450,7 +461,8 @@ def _internal_capacity(by_epitope: dict[str, dict[str, int]], internal_epitopes:
 
 
 def _capacity(structure: _Structure, without: set[str] = frozenset(),
-              confined: set[str] = frozenset()) -> tuple[int, set[str]]:
+              confined: set[str] = frozenset(),
+              enough: tuple[int, int] | None = None) -> tuple[int, set[str]]:
     """`_internal_capacity` over this corpus' structure.
 
     The two ways of taking a group away from Internal are *not* interchangeable:
@@ -463,7 +475,7 @@ def _capacity(structure: _Structure, without: set[str] = frozenset(),
     understate Internal's capacity; in a necessary condition that is a false proof (§5.4.1).
     """
     return _internal_capacity(structure.by_epitope, structure.internal_epitopes,
-                              structure.exposed_groups | confined, without)
+                              structure.exposed_groups | confined, without, enough)
 
 
 def _n4(positives: pd.DataFrame, structure: _Structure, min_positives: int,
@@ -817,16 +829,26 @@ def _rest_is_viable(structure: _Structure, external_groups: set[str],
     both need `min_positives` out of it, and Internal's own capacity is bounded by
     `_internal_capacity`. Training's distinct epitopes are bounded below by Internal's,
     because an Internal epitope must appear in Training as well.
+
+    The construction asks this of every remaining unit at every step, so each count here
+    stops as soon as it reaches the minimum it is compared with - the verdict is the same
+    ([E], §12 L13).
     """
-    rest = sum(n for group, n in structure.group_positives.items()
-               if group not in external_groups)
+    rest = structure.total_positives - sum(structure.group_positives.get(group, 0)
+                                           for group in external_groups)
     if rest < 2 * min_positives:
         return False
-    capacity, epitopes = _capacity(structure, external_groups)
+    capacity, epitopes = _capacity(structure, external_groups,
+                                   enough=(min_positives, min_epitopes))
     if capacity < min_positives or len(epitopes) < min_epitopes:
         return False
-    return sum(1 for groups in structure.by_epitope.values()
-               if set(groups) - external_groups) >= min_epitopes
+    reachable = 0
+    for groups in structure.by_epitope.values():
+        if reachable >= min_epitopes:
+            return True
+        if not external_groups.issuperset(groups):
+            reachable += 1
+    return reachable >= min_epitopes
 
 
 def _allocate_donors(positives: pd.DataFrame, donors: pd.DataFrame, assignment: dict[str, str],
@@ -842,30 +864,84 @@ def _allocate_donors(positives: pd.DataFrame, donors: pd.DataFrame, assignment: 
     own exposure decides it here: a receptor the verified reference developed on belongs to
     Training and nowhere else, Internal included (Rev 1.5, §5.1 [H]).
     """
-    free = [g for g in donors["atomic_group_id"] if g not in assignment]
-    for group in sorted(set(free), key=_rank(sorted(set(free)), seed, attempt).get):
-        members = set(donors.loc[donors["atomic_group_id"] == group, "cdr3_canon"])
+    members_of = {group: set(members) for group, members
+                  in donors.groupby("atomic_group_id")["cdr3_canon"]}
+    free = sorted(set(donors["atomic_group_id"]) - set(assignment))
+    binds = _binder_epitopes(pkb)
+    gap = {split: _donor_gap(positives, donors, assignment, pkb, split, binds)
+           for split in SPLITS}
+    for group in sorted(free, key=_rank(free, seed, attempt).get):
+        members = members_of[group]
         allowed = ["train"] if group in exposed_groups else list(SPLITS)
         # where this group closes the most of the §5.4.2 gap; a donor that is a known binder
         # of a split's epitopes closes nothing there, however short that split is (§6.4 L3)
-        gain = {
-            split: _shortfall(positives, donors, assignment, pkb, split, set())
-            - _shortfall(positives, donors, assignment, pkb, split, members)
-            for split in allowed
-        }
-        assignment[group] = max(allowed, key=lambda s: (gain[s], -SPLITS.index(s)))
+        gain = {split: gap[split].closed_by(members) for split in allowed}
+        pick = max(allowed, key=lambda s: (gain[s], -SPLITS.index(s)))
+        assignment[group] = pick
+        gap[pick].add(members)
 
 
-def _shortfall(positives: pd.DataFrame, donors: pd.DataFrame, assignment: dict[str, str],
-               pkb: Pkb, split: str, extra: set[str]) -> int:
-    """How many donors this split would still lack under §5.4.2 if `extra` joined it."""
-    pool = set(donors.loc[donors["atomic_group_id"].map(assignment).eq(split),
-                          "cdr3_canon"]) | extra
+@dataclass
+class _DonorGap:
+    """One split's §5.4.2 gap, kept up to date as donor-only groups are allocated to it.
+
+    The gap is `Σ_p max(0, k_{S,p} - |D_S \\ Binders(E_p)|)`, the same sum `_precheck`
+    recomputes before a split is committed. The construction asks what each candidate group
+    would close of it, once per split per group, so the parts of the sum are held here
+    instead of being read off the frames again: while donors are allocated the demand
+    `k_{S,p}` does not change - a free group holds donors alone, no positives - and the pool
+    grows only by the group that was chosen. `[E]`: this changes how the number is obtained,
+    never the number (§5.4.2, §12 L13).
+    """
+
+    demand: list[tuple[str, int]]   # (epitope, k_{S,p}) for each pMHC with positives here
+    pool: set[str]                  # D_S, the donor CDR3beta allocated to this split
+    overlap: dict[str, int]         # epitope -> |D_S ∩ Binders(E)|
+    binds: dict[str, set[str]]      # CDR3beta -> the epitopes it is a known binder of
+
+    def closed_by(self, members: set[str]) -> int:
+        """How much of the gap those donors would close if they joined this split."""
+        added = members - self.pool
+        if not added:
+            return 0
+        hits = Counter(e for cdr3 in added for e in self.binds.get(cdr3, ()))
+        have = len(self.pool)
+        closed = 0
+        for epitope, k in self.demand:
+            legal = have - self.overlap[epitope]
+            if legal < k:   # only a pMHC that still lacks legal donors has anything to close
+                closed += min(k, legal + len(added) - hits[epitope]) - legal
+        return closed
+
+    def add(self, members: set[str]) -> None:
+        """Record that those donors now belong to this split."""
+        for cdr3 in members - self.pool:
+            self.pool.add(cdr3)
+            for epitope in self.binds.get(cdr3, ()):
+                if epitope in self.overlap:
+                    self.overlap[epitope] += 1
+
+
+def _donor_gap(positives: pd.DataFrame, donors: pd.DataFrame, assignment: dict[str, str],
+               pkb: Pkb, split: str, binds: dict[str, set[str]]) -> _DonorGap:
+    """This split's §5.4.2 gap as it stands under the current assignment."""
+    pool = set(donors.loc[donors["atomic_group_id"].map(assignment).eq(split), "cdr3_canon"])
     rows = positives[positives["atomic_group_id"].map(assignment).eq(split)]
-    lack = 0
-    for (epitope, _hla), group in rows.groupby(["epitope_canon", "hla_canon"]):
-        lack += max(0, len(group) - len(pool - pkb.binders_of(epitope)))
-    return lack
+    demand = [(epitope, int(k)) for (epitope, _hla), k
+              in rows.groupby(["epitope_canon", "hla_canon"]).size().items()]
+    return _DonorGap(demand=demand, pool=pool, binds=binds,
+                     overlap={epitope: len(pool & pkb.binders_of(epitope))
+                              for epitope, _k in demand})
+
+
+def _binder_epitopes(pkb: Pkb) -> dict[str, set[str]]:
+    """CDR3beta -> the epitopes it is a known binder of: `Binders(E)` read the other way,
+    which is how a candidate donor's exclusions are found without scanning every epitope."""
+    found: defaultdict[str, set[str]] = defaultdict(set)
+    for epitope, binders in pkb.binders.items():
+        for cdr3 in binders:
+            found[cdr3].add(epitope)
+    return found
 
 
 # --- validation of a candidate split (§5.1, §5.4.2) ---------------------------------------
