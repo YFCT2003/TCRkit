@@ -552,7 +552,7 @@ def _eligibility(cfg: Config, cur, sp, neg) -> CheckResult:
         if length_range is not None and not (
                 length_range[0] <= len(p.cdr3_canon) <= length_range[1]):
             off_task.append({"entity_id": p.entity_id, "cdr3_length": len(p.cdr3_canon)})
-        named = {identity.SOURCE_DECLARED, identity.FORMAT_ASSUMED}
+        named = {identity.FORMAT_ASSUMED}
         if not set(rows["cdr3_identity_basis"]) & named:
             no_basis.append({"entity_id": p.entity_id,
                              "cdr3_identity_basis": sorted(set(rows["cdr3_identity_basis"]))})
@@ -600,31 +600,19 @@ def _eligibility(cfg: Config, cur, sp, neg) -> CheckResult:
 
 
 def _boundary_standardisation(cur) -> CheckResult:
-    """§7.1 Boundary standardisation (Rev 1.4): every canonical CDR3beta's identity basis and
-    conversion basis is locatable row by row, no canonical identity rests on an unnamed
-    basis, the real residues §4.2.3 B2 keeps are not rewritten, no B5 record reaches the
-    strict task or the PKB, and the disclosed counts are the measured ones.
-
-    The counts are recomputed here from the Evidence Records and compared with the frozen
-    `data_retention` product, which `report.json` transcribes unchanged - so agreement with
-    it is agreement with the report, and the audit still never reads the production report
-    (§8.1, §8.2).
-    """
+    """Independently check the leading C rule and the reported padding count."""
     ev = cur.evidence
     unnamed, rewritten, unresolved_in_task, unresolved_in_pkb, bad_state = [], [], [], [], []
     for r in ev.itertuples(index=False):
         if r.cdr3_canon:
-            if r.cdr3_identity_basis not in (identity.SOURCE_DECLARED, identity.FORMAT_ASSUMED):
+            if r.cdr3_identity_basis != identity.FORMAT_ASSUMED:
                 bad_state.append({"evidence_id": r.evidence_id,
                                   "cdr3_identity_basis": r.cdr3_identity_basis})
             if not r.cdr3_conversion_basis:
                 unnamed.append({"evidence_id": r.evidence_id, "cdr3": r.cdr3_canon})
             raw = "".join(str(r.source_cdr3b).split()).upper()
-            # B2 / B4: the residues are the source's own. Only an `anchor_trimmed_cf`
-            # declaration adds residues, and then exactly the two it names.
-            expected = (f"C{raw}F" if r.cdr3_boundary_convention == identity.ANCHOR_TRIMMED_CF
-                        else raw)
-            if r.cdr3_canon != expected:
+            expected = raw if raw.startswith("C") else f"C{raw}F"
+            if not raw or set(raw) - identity.STANDARD_AA or r.cdr3_canon != expected:
                 rewritten.append({"evidence_id": r.evidence_id, "source": raw,
                                   "canonical": r.cdr3_canon,
                                   "declared": r.cdr3_boundary_convention})
@@ -641,9 +629,8 @@ def _boundary_standardisation(cur) -> CheckResult:
     measured = {
         "cdr3_identity_basis": dict(Counter(ev["cdr3_identity_basis"])),
         "cdr3_atypical_anchor": dict(Counter(a for a in ev["cdr3_atypical_anchor"] if a)),
-        "cdr3_anchor_restored_from_declaration": int(sum(
-            1 for convention, canon in zip(ev["cdr3_boundary_convention"], ev["cdr3_canon"])
-            if convention == identity.ANCHOR_TRIMMED_CF and canon)),
+        "cdr3_padded": sum(bool(canon) and not str(raw).strip().upper().startswith("C")
+                           for raw, canon in zip(ev["source_cdr3b"], ev["cdr3_canon"])),
     }
     disclosed = {key: cur.retention.get(key) for key in measured}
     disagreeing = [{"count": key, "measured": measured[key], "disclosed": disclosed[key]}
@@ -651,12 +638,10 @@ def _boundary_standardisation(cur) -> CheckResult:
 
     return _result(
         "boundary_standardisation", INDEPENDENT,
-        "every canonical CDR3beta carries a named conversion basis and one of the two "
-        "resolved identity states; the source's own residues are kept verbatim except where "
-        "an `anchor_trimmed_cf` declaration restores exactly C and F; no `unresolved` record "
-        "reaches the strict task or the PKB; and the disclosed counts are the measured ones",
+        "valid sequences starting with C are kept, other valid sequences gain C and F, "
+        "unresolved records cannot be used, and counts agree",
         {"canonical_identities_without_a_named_basis": unnamed,
-         "sequences_rewritten_without_a_declaration": rewritten,
+         "incorrect_cdr3_normalization": rewritten,
          "unresolved_records_in_the_strict_task": unresolved_in_task,
          "unresolved_records_with_a_pkb_relation": unresolved_in_pkb,
          "identity_basis_inconsistent_with_the_canonical_form": bad_state,

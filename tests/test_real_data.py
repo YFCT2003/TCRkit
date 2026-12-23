@@ -130,14 +130,13 @@ def _counts(column):
     return {str(k): int(n) for k, n in column.value_counts().items()}
 
 
-def test_real_cdr3_without_the_terminal_f_is_never_repaired(real_evidence):
-    """§4.2 and ruling 7: both corpora hold sequences that do not end in F and declare no
-    convention; none of them is repaired and all of them are kept."""
+def test_real_cdr3_uses_first_c_in_both_corpora(real_evidence):
     ev = real_evidence
-    unknown = ev[ev["cdr3_reason"] == "cdr3_boundary_unknown"]
-    assert len(unknown) > 0
-    assert (unknown["cdr3_canon"] == "").all()
-    assert set(unknown["source"]) == {"PISTE", "self_model"}
+    raw = ev["source_cdr3b"].str.replace(r"\s+", "", regex=True).str.upper()
+    valid = raw.str.fullmatch("[ACDEFGHIKLMNPQRSTVWY]+")
+    expected = raw.where(raw.str.startswith("C"), "C" + raw + "F").where(valid, "")
+    assert (ev["cdr3_canon"] == expected).all()
+    assert (ev["cdr3_padded"] == (valid & ~raw.str.startswith("C"))).all()
 
 
 def test_real_identity_basis_shows_what_the_corpora_rest_on(real_evidence):
@@ -146,7 +145,7 @@ def test_real_identity_basis_shows_what_the_corpora_rest_on(real_evidence):
     declaration - which is exactly what the report must disclose rather than hide."""
     ev = real_evidence
     basis = ev["cdr3_identity_basis"].value_counts()
-    assert set(basis.index) == {"format_assumed", "unresolved"}
+    assert set(basis.index) <= {"format_assumed", "unresolved"}
     assert (ev.loc[ev["cdr3_identity_basis"] == "format_assumed", "cdr3_canon"] != "").all()
     assert (ev.loc[ev["cdr3_identity_basis"] == "unresolved", "cdr3_canon"] == "").all()
     assert (ev["cdr3_atypical_anchor"] == "").all()   # no declaration, so no B2 row
@@ -238,8 +237,12 @@ def test_real_reference_exposure_states_and_coverage_are_counted(real_stage1, tm
     assert piste["declared_coverage_status"] == "declared_complete"
     assert piste["coverage_status"] != "verified_complete"
     assert curation.exposure_report["verified_complete_models"] == []
-    # the unverifiable records are real and reported with a locatable reason, per split
-    assert piste["development_exposure"]["unverifiable_records"] > 0
+    # A non-F ending alone no longer implies an unverifiable record.
+    exposure = curation.exposure
+    unknown = exposure["role"].isin(["train", "validation"]) & (exposure["state"] == "unverifiable")
+    assert piste["development_exposure"]["unverifiable_records"] == (
+        exposure.loc[unknown, "evidence_id"].nunique()
+    )
     assert set(piste["by_split"]) == {"train", "validation", "test"}
     for split in piste["by_split"].values():
         assert sum(split["dimensions"]["cdr3"].values()) == split["records"]

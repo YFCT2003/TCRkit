@@ -361,7 +361,7 @@ def test_an_oversized_unit_is_not_forced_in_to_reach_the_ratio(mini):
     rather than the first one offered, and never one whose size would starve the rest."""
     corpus = [row(cdr3, "GILGFVFTL") for cdr3 in
               ("CASSLAPGATNEKLFF", "CASSWWWWWWWWF", "CASSYYYYYYYYF", "CASSTTTTTTTTF",
-               "CASSPDRGEQYF")]
+               "CASSPPPPPPPPF")]
     corpus += [row(cdr3, "NLVPMVATV") for cdr3 in
                ("CASSFFFFFFFFF", "CASSDDDDDDDDF", "CASSNNNNNNNNF")]
     corpus += [row(cdr3, "LLWNGPMAV") for cdr3 in

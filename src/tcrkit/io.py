@@ -53,11 +53,7 @@ class SourceMeta(StrictModel):
     dataset_version: str
     parser_version: str
     label_semantics: Annotated[dict[str, str], Field(min_length=1)]
-    # What the source declares about its own CDR3beta boundaries (spec §4.2.3), which must
-    # itself have a traceable basis in the source's documentation. Absent means the source
-    # declares nothing, and Stage 1 then never adds or removes anchor residues. Only
-    # `anchor_trimmed_cf` - the source states the omitted residues are C and F - makes
-    # restoring them determinate; `anchor_trimmed` alone does not (§4.2.3 B3).
+    # Legacy source metadata only. Normalization always uses the leading C rule.
     cdr3_boundary_convention: (
         Literal["anchor_inclusive", "anchor_trimmed_cf", "anchor_trimmed"] | None
     ) = None

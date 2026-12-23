@@ -271,9 +271,9 @@ def test_a_near_neighbour_across_two_splits_is_rejected(products):
 
 def test_an_unverifiable_exposure_recorded_as_unexposed_is_rejected(mini):
     """§4.8 [H]: `unverifiable` and `possible_exposure` are never `no_exposure_found`."""
-    # this reference record establishes no canonical receptor (§4.2.3 B5), so its receptor
+    # this reference record establishes no canonical receptor (internal stop), so its receptor
     # dimensions cannot be settled either way
-    products = pipeline(mini, test=[ref_row("CATSSTGTGGGETQY", "GILGFVFTL")])
+    products = pipeline(mini, test=[ref_row("CATS*GTGGGETQY", "GILGFVFTL")])
     exposure = products.cur.exposure.copy()
     target = exposure.index[exposure["state"] == UNVERIFIABLE][0]
     exposure.loc[target, "state"] = NOT_FOUND
@@ -291,9 +291,8 @@ def test_an_overclaimed_verified_complete_source_is_rejected(mini):
     `verified_complete`, and the audit recomputes that from the records."""
     products = pipeline(
         mini,
-        # `CATSSTGTGGGETQY` does not read C...F and the source declares no convention, so it
-        # has no canonical identity and is unverifiable (§4.2.3 B5).
-        train=[ref_row("CATSSTGTGGGETQY", "GILGFVFTL")],
+        # An internal stop precludes comparison.
+        train=[ref_row("CATS*GTGGGETQY", "GILGFVFTL")],
         coverage="verified_complete",
     )
     report = products.audited()
@@ -443,14 +442,7 @@ def test_exact_overlap_is_found_whatever_the_threshold():
 
 
 def test_the_boundary_check_against_hand_written_identities():
-    """§4.2.3, ruling 8: raw source sequences in, the canonical form each rule allows written
-    out by hand - so a canonicaliser that rewrote a residue could not satisfy both sides.
-
-    `CASSLF` declared `anchor_inclusive` stays as it is; `ASSL` declared `anchor_trimmed_cf`
-    becomes `CASSLF` and nothing else; `CASSLY` under no declaration still reads itself; and
-    a record with no canonical identity may carry no basis, no eligibility and no PKB
-    relation.
-    """
+    """Hand-written examples of kept, padded and invalid sequences."""
     from tcrkit.audit import _boundary_standardisation
 
     def record(evidence_id, source, canon, convention, basis, identity_basis,
@@ -462,30 +454,24 @@ def test_the_boundary_check_against_hand_written_identities():
                 "pkb_relation": relation}
 
     legal = pd.DataFrame([
-        record("a", "CASSLF", "CASSLF", "anchor_inclusive", "declared", "source_declared",
+        record("a", "CASSLY", "CASSLY", "anchor_inclusive", "kept", "format_assumed",
                eligible=True, relation="full"),
-        record("b", "ASSL", "CASSLF", "anchor_trimmed_cf", "restored", "source_declared"),
-        record("c", "CASSLY", "CASSLY", "undeclared", "", "unresolved"),
-        record("d", "CASSLF", "CASSLF", "undeclared", "assumed", "format_assumed"),
+        record("b", "ASSL", "CASSLF", "undeclared", "padded", "format_assumed"),
+        record("c", "CASS*Y", "", "undeclared", "", "unresolved"),
+        record("d", "CASSLF", "CASSLF", "anchor_trimmed_cf", "kept", "format_assumed"),
     ])
-    legal.loc[2, "cdr3_canon"] = ""          # row c establishes no canonical identity
-
-    retention = {"cdr3_identity_basis": {"source_declared": 2, "format_assumed": 1,
-                                         "unresolved": 1},
-                 "cdr3_atypical_anchor": {},
-                 "cdr3_anchor_restored_from_declaration": 1}
+    retention = {"cdr3_identity_basis": {"format_assumed": 3, "unresolved": 1},
+                 "cdr3_atypical_anchor": {}, "cdr3_padded": 1}
     assert _boundary_standardisation(
         SimpleNamespace(evidence=legal, retention=retention)).passed
 
-    # the same records, with the one rewrite §4.2.3 B2 forbids and a B5 record let into the
-    # strict task: both must be rejected and located
     broken = legal.copy()
     broken.loc[0, "cdr3_canon"] = "CASSLFF"
     broken.loc[2, ["final_positive_eligible", "pkb_relation"]] = [True, "full"]
     result = _boundary_standardisation(
         SimpleNamespace(evidence=broken, retention=retention))
     assert not result.passed
-    assert result.evidence["violations"]["sequences_rewritten_without_a_declaration"]["count"] == 1
+    assert result.evidence["violations"]["incorrect_cdr3_normalization"]["count"] == 1
     assert result.evidence["violations"]["unresolved_records_in_the_strict_task"]["count"] == 1
     assert result.evidence["violations"]["unresolved_records_with_a_pkb_relation"]["count"] == 1
 

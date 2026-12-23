@@ -32,7 +32,7 @@ def test_pkb(cur):
     assert "CASSYF" in pkb.binders_of("GILGFVFTL")
     assert pkb.reason[("CASSQDLNTEAFF", "KLGGALQAK")] == "partial"   # no HLA at all
     assert pkb.reason[("CASSLAPGATNEKLFF", "GILGFVFTL")] == "full"
-    assert cur.retention["pkb_relations"] == {"full": 19, "partial": 4}
+    assert cur.retention["pkb_relations"] == {"full": 24, "partial": 4}
     # artificial negatives are no evidence of non-binding and never enter the PKB (§4.1.6)
     assert "CAWGGVQGINEQYF" not in pkb.binders_of("KLGGALQAK")
     # §4.5 (Rev 1.4): a reliable positive with no canonical identity is counted, not faked
@@ -49,25 +49,17 @@ def test_exposure(cur):
 
     by_label = exposure.drop_duplicates("evidence_id")["historical_label"].value_counts()
     assert set(by_label.index) == {"positive", "negative", "both"}
-    assert set(exposure.loc[exposure["role"] == "test", "state"]) == {UNVERIFIABLE, NOT_FOUND}
+    assert set(exposure.loc[exposure["role"] == "test", "state"]) == {CONFIRMED, NOT_FOUND}
 
     # no row that matched nothing-but-could-not-be-compared is reported as not exposed
     assert (exposure.loc[exposure["state"] == NOT_FOUND, "matched"].map(len) == 0).all()
     unverifiable = exposure[exposure["state"] == UNVERIFIABLE]
     assert len(unverifiable) > 0 and not (unverifiable["state"] == NOT_FOUND).any()
 
-    # §4.2/§4.8: the reference writes `ASSPDRGEQY`, the anchor-trimmed form of the corpus
-    # candidate `CASSPDRGEQYF`. With no declared convention it cannot be converted, so the
-    # exposure is not claimed as absent - it is unverifiable, and that forbids
-    # verified_complete (asserted in test_development_exposure).
+    # Padding restores the cross-source match to CASSPDRGEQYF.
     trimmed = cur.evidence.loc[cur.evidence["source_cdr3b"] == "ASSPDRGEQY", "evidence_id"]
     rows = exposure[exposure["evidence_id"].isin(trimmed)].set_index("dimension")["state"]
-    assert rows["cdr3"] == UNVERIFIABLE and rows["near_cdr3"] == UNVERIFIABLE
-    # the dimensions that do not need the receptor are still computed, and the ones that do
-    # report what is actually known - possible or unverifiable, never no_exposure_found
-    assert rows["epitope"] == CONFIRMED and rows["pmhc"] == CONFIRMED
-    assert rows["exact_triplet"] == POSSIBLE and rows["tcr_epitope"] == POSSIBLE
-    assert NOT_FOUND not in set(rows)
+    assert set(rows) == {CONFIRMED}
 
 
 def test_development_exposure(mini):
@@ -92,9 +84,8 @@ def test_development_exposure(mini):
     assert "CASSPDRGEQYF" in from_train_only
 
     # one unverifiable Development Exposure record is enough to forbid verified_complete
-    assert report["development_exposure"]["unverifiable_records"] == 2
+    assert report["development_exposure"]["unverifiable_records"] == 1
     assert report["coverage_status"] == "partial"
     assert "verified_complete" in report["degradation_reason"]
     assert cur.exposure_report["verified_complete_models"] == []
-    # the test split holds two unverifiable records and is reported, not charged
-    assert report["by_split"]["test"]["unverifiable_records"] == 2
+    assert report["by_split"]["test"]["unverifiable_records"] == 0

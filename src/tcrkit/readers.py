@@ -1,0 +1,168 @@
+"""Read each CSV independently and retain all comparable evidence in memory."""
+from __future__ import annotations
+
+import csv
+import re
+from collections import Counter
+from http.client import HTTPException
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.request import urlopen
+
+import pandas as pd
+
+from tcrkit import identity
+from tcrkit.cleaning import normalize
+from tcrkit.io import InputError, sha256_file
+
+# The release and digest are pinned together in resources/ipd_imgt_hla/3.66.0.source.json.
+RELEASE = "3.66.0"
+URL = ("https://raw.githubusercontent.com/ANHIG/IMGTHLA/"
+       "b2055ea33ef464781b9e8ecab20b275b6704f878/Allelelist.txt")
+SHA256 = "1913c5f748e6d649017996686e135dc6ffedc53215d4da7efad8f9165f3d2f35"
+ALLELE_FILE = Path("ipd_imgt_hla") / RELEASE / "Allelelist.txt"
+
+
+def _verified_alleles(path: Path) -> frozenset[str]:
+    if sha256_file(path) != SHA256:
+        raise ValueError("SHA-256 mismatch")
+    return identity.load_alleles(path)
+
+
+def load_pinned_alleles() -> frozenset[str]:
+    """Reuse the project resource or user cache. Only publish verified downloads."""
+    path = Path("resources") / ALLELE_FILE
+    try:
+        if path.is_file():
+            return _verified_alleles(path)
+        path = Path.home() / ".cache" / "tcrkit" / ALLELE_FILE
+        if path.is_file():
+            return _verified_alleles(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with urlopen(URL, timeout=30) as response:
+            data = response.read()
+        tmp = NamedTemporaryFile(dir=path.parent, delete=False)
+        pending = Path(tmp.name)
+        try:
+            with tmp:
+                tmp.write(data)
+            alleles = _verified_alleles(pending)
+            pending.replace(path)
+            return alleles
+        finally:
+            pending.unlink(missing_ok=True)
+    except (OSError, HTTPException, ValueError, RuntimeError) as exc:
+        raise InputError(
+            f"IPD-IMGT/HLA {RELEASE} at {path}: {exc}. Check network and write access, "
+            f"or restore {path} from {URL} (SHA-256 {SHA256})."
+        ) from exc
+
+
+ALIASES = {
+    "cdr3b": {"cdr3beta", "cdr3b", "trbcdr3"},
+    "epitope": {"epitope", "peptide", "mtpep"},
+    "hla": {"hla", "mhc", "hlatype", "mhcallele"},
+    "label": {"label", "binding"},
+    "chain": {"chain", "tcrchain"},
+    "tcr_species": {"species", "tcrspecies"},
+}
+NAMES = {"cdr3b": "CDR3beta", "epitope": "Epitope", "hla": "HLA", "label": "Label"}
+
+
+def _header_key(name: str) -> str:
+    return re.sub(r"[\s_.-]+", "", name.casefold()).replace("β", "beta")
+
+
+def _mapping(header: list[str], reference: bool) -> dict[str, int]:
+    # Match positions before constructing a DataFrame so duplicate headers stay visible.
+    keys = [_header_key(name) for name in header]
+    mapping = {}
+    for field, aliases in ALIASES.items():
+        indices = [i for i, key in enumerate(keys) if key in aliases]
+        if len(indices) > 1:
+            raise ValueError(f"multiple columns for {NAMES.get(field, field)}")
+        if indices:
+            mapping[field] = indices[0]
+    if "cdr3" in keys and ("chain" in mapping or "cdr3b" not in mapping):
+        if "chain" not in mapping:
+            raise ValueError("CDR3 requires a chain column identifying TRB rows")
+        if "cdr3b" in mapping or keys.count("cdr3") != 1:
+            raise ValueError("multiple candidate CDR3beta columns including CDR3")
+        mapping["cdr3b"] = keys.index("cdr3")
+    for field in ("cdr3b", "epitope", "hla", "label"):
+        if field not in mapping and (not reference or field in {"cdr3b", "epitope"}):
+            if field == "label":
+                raise ValueError("missing Label. For a positive-only table, add Label=1")
+            raise ValueError(f"missing {NAMES[field]}")
+    return mapping
+
+
+def read_csv(path: Path, *, reference: bool = False) -> pd.DataFrame:
+    """Read text cells literally. Never infer an index, a label, or a missing value."""
+    header = []
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            rows = (row for row in reader if any(cell.strip() for cell in row))
+            header = next(rows, [])
+            mapping = _mapping(header, reference)
+            columns = {field: [] for field in mapping}
+            for row in rows:
+                if len(row) != len(header):
+                    raise ValueError(f"line {reader.line_num} has {len(row)} fields, "
+                                     f"expected {len(header)}")
+                for field, index in mapping.items():
+                    columns[field].append(row[index])
+        table = pd.DataFrame(columns)
+        if table.empty:
+            raise ValueError("no data rows")
+        for field in ALIASES.keys() - mapping.keys():
+            table[field] = ""
+        if _header_key(header[mapping["cdr3b"]]) == "cdr3":
+            # A missing chain on a generic column cannot inherit another row's chain.
+            table.loc[table["chain"].str.strip() == "", "chain"] = "unknown"
+            if not table["chain"].str.strip().str.upper().isin(identity.BETA_CHAINS).any():
+                raise ValueError("CDR3 has no rows with a recognized beta chain (e.g. TRB)")
+        labels = table["label"].str.strip()
+        allowed = {"0", "1", ""} if reference else {"0", "1"}
+        invalid = labels[~labels.isin(allowed)]
+        if not invalid.empty:
+            raise ValueError(f"unknown Label {invalid.iloc[0]!r}. Use 1 for positive or 0 for negative")
+        table["label"] = labels
+    except (OSError, csv.Error, ValueError) as exc:
+        raise InputError(
+            f"{path}: {exc}. Header: {header!r}. Check the UTF-8 CSV and rename columns "
+            "to match e.g. CDR3beta,Epitope,HLA,Label (HLA and Label optional for references)."
+        ) from exc
+
+    print(f"{path}: " + ", ".join(
+        f"{NAMES.get(field, field)}={header[index]!r}" for field, index in mapping.items()
+    ))
+    return table[list(ALIASES)].add_prefix("source_")
+
+
+def _summarize(path: Path, ev: pd.DataFrame) -> None:
+    padded = int(ev["cdr3_padded"].sum())
+    invalid = int(ev["cdr3_reason"].ne("").sum())
+    counts = Counter(reason for col in ("cdr3_reason", "epitope_reason")
+                     for reason in ev[col] if reason)
+    print(f"{path}: CDR3beta kept={len(ev) - padded - invalid} padded={padded} "
+          f"invalid={invalid}", *(f"{k}={v}" for k, v in counts.items()))
+
+
+def read_inputs(user: Path, references: list[Path]) -> tuple[pd.DataFrame, list[pd.DataFrame]]:
+    """Return normalized rows before filtering. Preserve the order of reference paths."""
+    raw = read_csv(user)
+    alleles = load_pinned_alleles()
+    mine = normalize(raw, alleles)
+    _summarize(user, mine)
+    refs = []
+    for path in references:
+        ev = normalize(read_csv(path, reference=True), alleles)
+        _summarize(path, ev)
+        for field, name in (("cdr3_canon", "CDR3beta"), ("epitope_canon", "Epitope")):
+            if ev[field].eq("").all():
+                raise InputError(f"{path}: no comparable {name}. Check the column and "
+                                 "provide valid standard amino acid sequences.")
+        refs.append(ev)
+    return mine, refs

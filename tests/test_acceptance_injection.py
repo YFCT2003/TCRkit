@@ -247,7 +247,7 @@ def test_an_unverifiable_exposure_recorded_as_unexposed_is_rejected(mini, monkey
 
     violations = rejected(
         tampered_run(mini, monkeypatch, curation=call_it_unexposed,
-                     test=[ref_row("CATSSTGTGGGETQY", "GILGFVFTL")]),
+                     test=[ref_row("CATS*GTGGGETQY", "GILGFVFTL")]),
         "reference_exposure")
     found = violations["unverifiable_or_possible_recorded_as_no_exposure_found"]
     assert found["count"] == 1 and found["listed"][0]["recomputed"] == "unverifiable"
@@ -267,116 +267,40 @@ def test_a_donor_taken_from_another_split_is_rejected(mini, monkeypatch):
     assert found["allocated_to"] and found["split"] not in found["allocated_to"]
 
 
-# --- the Rev 1.4 boundary regressions (§4.2.3, §4.8, §11) ---------------------------------
+# --- First C rule across files and through the legacy export ---------------------------
 
 
-def test_an_anchor_trimmed_reference_source_never_certifies_an_external_split(mini):
-    """§4.2 / §4.8 [H]: a reference history that declares only `anchor_trimmed` states which
-    residues it omitted for no record, so its sequences establish no canonical identity even
-    where they are in truth the same sequence as an External candidate. That history cannot
-    be `verified_complete`, no Reference-Unseen guarantee may be claimed for External, and
-    the run must never reach a plain `certified_pass` (§7.2).
-    """
-    external_receptor = "CASSRRRRRRRRF"
-    write_corpus(mini, ACCEPTANCE_CORPUS)
-    write_reference(mini, train=[ref_row(external_receptor[1:-1], "NLVPMVATV")],
-                    coverage="verified_complete")
-    edit_json(mini / "reference_manifest.json", lambda m: m["reference_model"].update(
-        cdr3_boundary_convention="anchor_trimmed"))
-    result = run(mini / "config.yaml", mini.parent / "runs", mini / "resources")
-
-    assert result.status == "certified_pass_with_warnings" and result.exit_code == 0
-    certificate = read(result.path / "reports" / "certificate.json")
-    universe = certificate["scope"]["reference_universe"]
-    assert universe["models"]["mini_ref"]["coverage_status"] == "partial"
-    assert universe["models"]["mini_ref"]["reference_unseen_guarantee"] is False
-    assert universe["strict_guarantee_rests_on"] == []
-    # the trimmed sequence was not completed, so it is unverifiable - never "not seen"
+def test_trimmed_training_receptor_is_recognized_and_excluded_from_tests(mini):
+    receptor = EXPOSED_RECEPTOR
+    result = acceptance_run(mini, train=[ref_row(receptor[1:-1], "GILGFVFTL")],
+                            coverage="verified_complete")
+    assert result.exit_code == 0, result.message
     evidence = pd.read_parquet(result.path / "stage1" / "evidence.parquet")
-    trimmed = evidence[evidence["source_cdr3b"] == external_receptor[1:-1]]
-    assert (trimmed["cdr3_canon"] == "").all()
-    assert (trimmed["cdr3_reason"] == "cdr3_anchor_residues_undeclared").all()
-    external = pd.read_csv(result.path / "datasets" / "external_test.csv")
-    assert external_receptor in set(external["CDR3beta"])   # kept, but not certified unseen
+    trimmed = evidence[evidence["source_cdr3b"] == receptor[1:-1]]
+    assert trimmed["cdr3_canon"].tolist() == [receptor]
+    for split in SPLITS:
+        table = pd.read_csv(result.path / "datasets" / f"{split}.csv")
+        assert (receptor in set(table["CDR3beta"])) == (split == "train")
 
 
-def test_an_undeclared_atypical_anchor_is_handled_opposite_to_a_declared_one(mini):
-    """§4.2.3 B2 / B5 [H], §11: the declaration is source evidence about the boundary, and
-    nothing else decides it. Undeclared, `C...YV` establishes no canonical identity and
-    reaches neither the three CSVs nor the PKB; declared `anchor_inclusive`, the same shape
-    keeps its real residues, is flagged `atypical_junction_anchor` and is fully eligible.
-
-    The two verdicts also meet inside one run: the corpus declares nothing while the
-    reference source declares `anchor_inclusive`, so the same sequence is unresolved on one
-    side and canonical on the other at once.
-    """
+@pytest.mark.parametrize("convention", ["anchor_inclusive", "anchor_trimmed", "anchor_trimmed_cf"])
+def test_first_c_rule_applies_to_corpus_reference_and_exports(mini, convention):
     write_corpus(mini, ACCEPTANCE_CORPUS)
     write_reference(mini, test=[ref_row(ATYPICAL, "GILGFVFTL")])
-    edit_json(mini / "reference_manifest.json", lambda m: m["reference_model"].update(
-        cdr3_boundary_convention="anchor_inclusive"))
-    undeclared = run(mini / "config.yaml", mini.parent / "undeclared", mini / "resources")
-    assert undeclared.status == "certified_pass_with_warnings", undeclared.message
-    evidence = pd.read_parquet(undeclared.path / "stage1" / "evidence.parquet")
-    corpus_row = evidence[(evidence["role"] == "user_corpus")
-                          & (evidence["source_cdr3b"] == ATYPICAL)]
-    assert (corpus_row["cdr3_canon"] == "").all() and (corpus_row["pkb_relation"] == "").all()
-    assert (corpus_row["cdr3_identity_basis"] == "unresolved").all()
-    assert not corpus_row["final_positive_eligible"].any()
-    for split in SPLITS:
-        table = pd.read_csv(undeclared.path / "datasets" / f"{split}.csv")
-        assert ATYPICAL not in set(table["CDR3beta"])
-
-    # the reference source of the same run declares the convention: opposite verdict
-    reference_row = evidence[(evidence["role"] == "reference_model")
-                             & (evidence["source_cdr3b"] == ATYPICAL)]
-    assert (reference_row["cdr3_canon"] == ATYPICAL).all()
-    assert (reference_row["cdr3_atypical_anchor"] == "j_anchor").all()
-
     edit_json(mini / "corpus_manifest.json", lambda m: m["corpus"].update(
-        cdr3_boundary_convention="anchor_inclusive"))
-    declared = run(mini / "config.yaml", mini.parent / "declared", mini / "resources")
-    assert declared.status == "certified_pass_with_warnings", declared.message
-    evidence = pd.read_parquet(declared.path / "stage1" / "evidence.parquet")
-    corpus_row = evidence[(evidence["role"] == "user_corpus")
-                          & (evidence["source_cdr3b"] == ATYPICAL)]
-    assert (corpus_row["cdr3_canon"] == ATYPICAL).all()
-    assert (corpus_row["cdr3_identity_basis"] == "source_declared").all()
-    assert (corpus_row["cdr3_atypical_anchor"] == "j_anchor").all()
-    assert corpus_row["final_positive_eligible"].all()
+        cdr3_boundary_convention=convention))
+    result = run(mini / "config.yaml", mini.parent / "runs", mini / "resources")
+    assert result.exit_code == 0, result.message
+    evidence = pd.read_parquet(result.path / "stage1" / "evidence.parquet")
+    atypical = evidence[evidence["source_cdr3b"] == ATYPICAL]
+    assert set(atypical["role"]) == {"user_corpus", "reference_model"}
+    assert (atypical["cdr3_canon"] == ATYPICAL).all()
+    assert atypical["final_positive_eligible"].all()
+    assert (atypical["pkb_relation"] == "full").all()
     exported = {cdr3 for split in SPLITS
-                for cdr3 in pd.read_csv(declared.path / "datasets" / f"{split}.csv")["CDR3beta"]}
-    assert ATYPICAL in exported
-
-
-def test_only_the_declaration_that_names_the_omitted_residues_restores_them(mini):
-    """§4.2.3 B3a / B3b [H]: `anchor_trimmed` alone does not say which residues were omitted,
-    so nothing is completed and the sequence reaches no CSV; `anchor_trimmed_cf` names them,
-    and the restoration is deterministic."""
-    write_corpus(mini, ACCEPTANCE_CORPUS)
-    write_reference(mini)
-    results = {}
-    for convention in ("anchor_trimmed", "anchor_trimmed_cf"):
-        edit_json(mini / "corpus_manifest.json", lambda m, c=convention: m["corpus"].update(
-            cdr3_boundary_convention=c))
-        results[convention] = run(mini / "config.yaml", mini.parent / convention,
-                                 mini / "resources")
-
-    vague = results["anchor_trimmed"]
-    evidence = pd.read_parquet(vague.path / "stage1" / "evidence.parquet")
-    found = evidence[evidence["source_cdr3b"] == TRIMMED]
-    assert (found["cdr3_canon"] == "").all()
-    assert (found["cdr3_reason"] == "cdr3_anchor_residues_undeclared").all()
-    assert not list(vague.path.rglob("*.csv"))      # it reaches no exported dataset at all
-
-    named = results["anchor_trimmed_cf"]
-    assert named.status == "certified_pass_with_warnings", named.message
-    evidence = pd.read_parquet(named.path / "stage1" / "evidence.parquet")
-    found = evidence[evidence["source_cdr3b"] == TRIMMED]
-    assert (found["cdr3_canon"] == f"C{TRIMMED}F").all()
-    assert (found["cdr3_identity_basis"] == "source_declared").all()
-    exported = {cdr3 for split in SPLITS
-                for cdr3 in pd.read_csv(named.path / "datasets" / f"{split}.csv")["CDR3beta"]}
-    assert f"C{TRIMMED}F" in exported
+                for cdr3 in pd.read_csv(result.path / "datasets" / f"{split}.csv")["CDR3beta"]}
+    assert {ATYPICAL, f"C{TRIMMED}F"} <= exported
+    assert TRIMMED not in exported
 
 
 def test_the_certificate_and_both_reports_agree_on_the_measured_boundary_counts(mini):
@@ -392,11 +316,11 @@ def test_the_certificate_and_both_reports_agree_on_the_measured_boundary_counts(
 
     assert {"L16", "L17"} <= set(certificate["known_limitations"])
     for key in ("cdr3_identity_basis", "cdr3_atypical_anchor",
-                "cdr3_anchor_restored_from_declaration"):
+                "cdr3_padded"):
         assert retention[key] == measured[key], key
     assert measured["cdr3_identity_basis"]["format_assumed"] > 0
     disclosures = certificate["measured_limitation_disclosures"]["L16"]
-    assert disclosures["assumption"] == "default_anchor_inclusive_cf"
+    assert disclosures["assumption"] == "first_c"
     assert disclosures["cdr3_identity_basis"] == retention["cdr3_identity_basis"]
 
 

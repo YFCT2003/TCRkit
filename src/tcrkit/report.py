@@ -135,34 +135,8 @@ LIMITATIONS: dict[str, str] = {
            "reason is locatable). This cannot produce a wrong certification, but it costs "
            "avoidable data, and the amount depends on the age gap between the pinned "
            "release and the sources.",
-    "L16": "CDR3beta boundary standardisation and canonical identity carry residual "
-           "uncertainty. (a) The canonical representation is the anchor-inclusive TRB "
-           "junction and `C...F` is the default operational compatibility format; an "
-           "undeclared `C...F` record rests on the `default_anchor_inclusive_cf` "
-           "assumption, which is not source evidence. (b) `C...F` is not the only "
-           "legitimate biological junction end: IMGT classifies human TRBJ2-7*02 as ORF "
-           "with J-PHE 118 replaced by Val, so `C...YV` can be a real junction. (c) V1 "
-           "performs no V/J annotation or inference and the input contract has no J "
-           "declaration channel, so anchors are restored only where the source declares "
-           "that the omitted residues are C and F (`anchor_trimmed_cf`); a bare "
-           "`anchor_trimmed` declaration is `unresolved` rather than guessed at. (d) "
-           "Undeclared non-`C...F` sequences (`C...YV` included) and bare `anchor_trimmed` "
-           "sequences establish no canonical identity and enter neither the strict task nor "
-           "the PKB, which costs data and leaves an L3 interception gap - a known positive "
-           "that cannot be intercepted may be written as an artificial negative of that "
-           "epitope. The loss is reported as measured counts only; V1 estimates no "
-           "theoretical bound. (e) Among records declared `anchor_inclusive` with an "
-           "atypical anchor, V1 cannot tell a real atypical anchor from a declaration "
-           "inconsistent with the data; both are flagged `atypical_junction_anchor` and are "
-           "locatable row by row. A source declaration guarantees only that the source "
-           "publishes it so, never per-record biological truth. (f) Public corpora commonly "
-           "publish anchor-inclusive junctions under the name \"CDR3\", while the AIRR "
-           "schema keeps `cdr3_aa` and `junction_aa` apart, so a column name is no evidence "
-           "of a convention and V1 infers none from the string shape. (g) A downstream "
-           "reference model's published implementation may treat boundaries differently; "
-           "TCRkit maintains a single canonical representation and does not rewrite "
-           "sequences per downstream input format, so a model retrained on a TCRkit dataset "
-           "is not directly comparable with its original published results.",
+    "L16": "The leading C heuristic may miss padding on trimmed sequences starting "
+           "with C or add C and F to a complete non-C sequence. Either can hide overlap.",
     "L17": "Coverage status depends on the candidate corpus. The four states are judged by "
            "the literal conditions of §4.8, so whether a reference record falls to "
            "`unverifiable` can depend on which dimensions happen to be comparable and to "
@@ -571,8 +545,8 @@ def _measured_disclosures(cur) -> dict:
             "cdr3_identity_basis": dict(basis),
             "identities_resting_on_the_assumption":
                 int(basis.get(identity.FORMAT_ASSUMED, 0)),
-            "anchor_restored_from_a_declaration":
-                int(retention.get("cdr3_anchor_restored_from_declaration", 0)),
+            "cdr3_padded":
+                int(retention.get("cdr3_padded", 0)),
             "atypical_anchors_reported_not_repaired":
                 dict(retention.get("cdr3_atypical_anchor", {})),
         },

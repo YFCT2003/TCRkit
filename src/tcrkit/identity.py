@@ -1,22 +1,4 @@
-"""Canonical triplet identity (spec §4.2-§4.4) and stable identifiers (§3.2).
-
-Nothing here guesses. A source value is only rewritten when the rewrite is deterministic
-and its basis can be named: a declared writing convention, or a purely syntactic spelling
-repair. Anything else keeps its raw value together with a reason code, so that a record
-rejected from the strict task still carries whatever canonical identity could be derived
-(§4.2: strict-task eligibility and exposure-matching eligibility are separate).
-
-In particular, an anchor convention is never inferred from a terminal residue
-(`.scratch/tcrkit-v1/spec.md` ruling 7): a CDR3beta that is not already anchor-inclusive
-and whose source declares no convention is `cdr3_boundary_unknown`, not repaired.
-
-CDR3beta boundaries follow the exhaustive table of spec §4.2.3 (Rev 1.4). `C...F` is V1's
-default operational compatibility format, not the only biologically legitimate junction
-end: IMGT classifies human TRBJ2-7*02 as ORF with J-PHE 118 replaced by Val, so `C...YV`
-can be a real junction. What a record's canonical identity rests on is therefore recorded
-explicitly in `Cdr3.identity_basis` (§4.2.2), and kept apart from both the retention of the
-source record and the benchmark task eligibility of §4.6.
-"""
+"""Canonical CDR3beta, epitope and HLA identities and stable identifiers."""
 from __future__ import annotations
 
 import hashlib
@@ -27,23 +9,12 @@ from pathlib import Path
 
 STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")  # the 20 standard L-amino acids (§4.3)
 
-# Source-declared CDR3beta writing conventions (§4.2.3). A declaration must itself have a
-# traceable source basis and must never be made to raise the retention rate (§4.2.3 B2).
-ANCHOR_INCLUSIVE = "anchor_inclusive"      # the source publishes anchor-inclusive junctions
-ANCHOR_TRIMMED_CF = "anchor_trimmed_cf"    # ... and declares the omitted residues to be C and F
-ANCHOR_TRIMMED = "anchor_trimmed"          # ... omitted, but the source does not say which residues
+BETA_CHAINS = {"TRB", "B", "BETA", "TCRB", "\u0392"}
 UNDECLARED = "undeclared"
-CONVENTIONS = (ANCHOR_INCLUSIVE, ANCHOR_TRIMMED_CF, ANCHOR_TRIMMED, UNDECLARED)
+FORMAT_ASSUMED = "format_assumed"
+UNRESOLVED = "unresolved"
+DEFAULT_ANCHOR_ASSUMPTION = "first_c"
 
-# How a canonical junction was arrived at (§4.2.2). Three states, never omitted.
-SOURCE_DECLARED = "source_declared"  # a declared convention, and the conversion is determinate
-FORMAT_ASSUMED = "format_assumed"    # undeclared, reads C...F, taken under the default assumption
-UNRESOLVED = "unresolved"            # no canonical identity could be established
-IDENTITY_BASES = (SOURCE_DECLARED, FORMAT_ASSUMED, UNRESOLVED)
-
-# The one named compatibility assumption V1 still relies on (§4.2.2, §12 L16a). It is an
-# assumption about writing format, not source evidence, and is disclosed per record.
-DEFAULT_ANCHOR_ASSUMPTION = "default_anchor_inclusive_cf"
 
 # HLA loci. Final Positive Eligibility is restricted to the classical class I loci (§4.4);
 # the other loci are still recognised, so that their class is known for donor evidence.
@@ -67,10 +38,6 @@ REASONS: dict[str, str] = {
     "cdr3_chain_conflict": "source declares a chain other than TRB for this sequence",
     "cdr3_internal_stop": "stop codon inside the sequence (non-productive)",
     "cdr3_unresolved_residue": "residue outside the 20 standard L-amino acids",
-    "cdr3_boundary_unknown": "not anchor-inclusive and the source declares no convention",
-    "cdr3_anchor_residues_undeclared": "source declares the anchor residues omitted but not "
-                                       "which they are, so their restoration is not determinate "
-                                       "(§4.2.3 B3b)",
     "epitope_missing": "no epitope value in the source record",
     "epitope_mixed_case": "mixed case may encode a modification or stereochemistry",
     "epitope_nonstandard_residue": "residue outside the 20 standard L-amino acids",
@@ -91,17 +58,9 @@ REASONS: dict[str, str] = {
 
 @dataclass(frozen=True, slots=True)
 class Cdr3:
-    canon: str        # anchor-inclusive junction, '' when none could be derived
-    reason: str       # '' when canon is set
-    convention: str   # the convention the source declared, as declared
-    basis: str        # why canon reads as it does; '' when there is no canonical form
-    # What the canonical identity rests on (§4.2.2). `source_declared` means the boundary
-    # writing has a source declaration behind it - never that the sequence has been verified
-    # biologically, record by record.
-    identity_basis: str = UNRESOLVED
-    # Which end departs from the C...F compatibility format, for a junction kept as declared
-    # (§4.2.3 B2): '', 'c_anchor', 'j_anchor' or 'both'. Does not change eligibility.
-    atypical_anchor: str = ""
+    canon: str
+    reason: str = ""
+    padded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,78 +83,24 @@ class Hla:
     confirmed: bool = False
 
 
-def canon_cdr3(raw: str, convention: str = UNDECLARED, chain: str = "") -> Cdr3:
-    """Canonical CDR3beta: the anchor-inclusive TRB junction of §4.2.1 (IMGT 104-118).
+def canon_cdr3(raw: str, *, chain: str = "") -> Cdr3:
+    """Use the leading C heuristic on valid beta sequences only.
 
-    `convention` is what the source declares about its own boundaries; `chain` is the
-    source-declared chain, if any. Neither is inferred from the sequence. The five cases of
-    §4.2.3 are exhaustive; anything else is `unresolved`.
+    Trimmed sequences still starting with C may miss padding, and complete
+    non-C sequences may be padded twice. The last residue is never a test.
     """
-    if convention not in CONVENTIONS:
-        raise ValueError(f"unknown CDR3beta convention {convention!r}; known: {CONVENTIONS}")
-
-    def unresolved(reason: str) -> Cdr3:
-        return Cdr3("", reason, convention, "", UNRESOLVED, "")
-
     seq = "".join(raw.split()).upper()
     if not seq:
-        return unresolved("cdr3_missing")
-    if chain and chain.upper() not in {"TRB", "B", "BETA", "TCRB"}:
-        return unresolved("cdr3_chain_conflict")
+        return Cdr3("", "cdr3_missing")
+    if chain.strip() and chain.strip().upper() not in BETA_CHAINS:
+        return Cdr3("", "cdr3_chain_conflict")
     if "*" in seq:
-        return unresolved("cdr3_internal_stop")
+        return Cdr3("", "cdr3_internal_stop")
     if set(seq) - STANDARD_AA:
-        return unresolved("cdr3_unresolved_residue")
-
-    starts_c, ends_f = seq.startswith("C"), seq.endswith("F")
-    anchor_inclusive = starts_c and ends_f
-
-    if convention == ANCHOR_INCLUSIVE:
-        if anchor_inclusive:                                                        # B1
-            return Cdr3(seq, "", convention,
-                        "source declares anchor_inclusive and the sequence reads C...F",
-                        SOURCE_DECLARED, "")
-        # B2: the declaration is source evidence about the boundary, so a terminal residue
-        # that departs from C...F is an observed residue, not a defect to repair. It is kept
-        # verbatim, flagged, and eligibility is unaffected - C...F is only V1's default
-        # compatibility format (§4.2.1), and TRBJ2-7*02 shows it is not the only real one.
-        if not starts_c and not ends_f:
-            end = "both"
-        elif not starts_c:
-            end = "c_anchor"
-        else:
-            end = "j_anchor"
-        return Cdr3(seq, "", convention,
-                    "kept as declared: source declares anchor_inclusive, so the atypical "
-                    f"anchor ({end}) is a real residue and is not rewritten",
-                    SOURCE_DECLARED, end)
-
-    if convention == ANCHOR_TRIMMED_CF:                                             # B3a
-        # The source states which residues it omitted, so restoring them is determinate.
-        # A sequence that already reads C...F is the one case where declaration and data
-        # could disagree: the declaration is still followed (ruling 7 cuts both ways), and
-        # the basis says so, so an auditor can find every such row.
-        note = " (the source sequence already read C...F)" if anchor_inclusive else ""
-        return Cdr3(f"C{seq}F", "", convention,
-                    "anchor residues restored: source declares anchor_trimmed_cf, i.e. that "
-                    f"the omitted residues are C and F{note}",
-                    SOURCE_DECLARED, "")
-
-    if convention == ANCHOR_TRIMMED:                                                # B3b
-        # Declaring only that the anchors were omitted does not say which they were, so no
-        # restoration is determinate. V1 does not fall back on "human functional TRBJ always
-        # ends in F": TRBJ2-7*02 (ORF) does not, and V1 infers no V/J (§4.2.3 B3).
-        return unresolved("cdr3_anchor_residues_undeclared")
-
-    if anchor_inclusive:                                                            # B4
-        return Cdr3(seq, "", convention,
-                    "no convention declared; the sequence reads C...F and is taken as an "
-                    f"anchor-inclusive junction under the {DEFAULT_ANCHOR_ASSUMPTION} "
-                    "compatibility assumption, which is not source evidence",
-                    FORMAT_ASSUMED, "")
-    # B5: ruling 7 - a differing terminal residue is not evidence of a trimmed convention,
-    # and an undeclared C...YV is indistinguishable from a trimmed or truncated writing.
-    return unresolved("cdr3_boundary_unknown")
+        return Cdr3("", "cdr3_unresolved_residue")
+    if not seq.startswith("C"):
+        return Cdr3(f"C{seq}F", padded=True)
+    return Cdr3(seq)
 
 
 def canon_epitope(raw: str) -> Epitope:

@@ -21,6 +21,7 @@ import pandas as pd
 
 from tcrkit import identity
 from tcrkit.adapters import ADAPTERS, generic_table
+from tcrkit.cleaning import add_eligibility, add_relations, canonical_columns, entity_ids
 from tcrkit.config import Config
 from tcrkit.exposure import coverage_table, exposure_index, exposure_report
 from tcrkit.io import InputError
@@ -38,8 +39,6 @@ LABEL_CLASSES = {
     "historical_negative": "artificial_negative",
     "unknown": "unknown",
 }
-
-HUMAN = {"human", "homo sapiens"}
 
 # Reason codes this module adds to those of identity.REASONS (§8.2 data_retention).
 REASONS: dict[str, str] = {
@@ -100,12 +99,6 @@ def curate(validation: "Validation") -> Curation:
 # --- reading and canonicalisation ------------------------------------------------------
 
 
-def _map_unique(keys: list, fn):
-    """Apply `fn` to each distinct key once; canonicalisation depends on nothing else."""
-    cache = {k: fn(*k) for k in dict.fromkeys(keys)}
-    return [cache[k] for k in keys]
-
-
 def _read_asset(asset: dict, alleles: frozenset[str]) -> pd.DataFrame:
     table, mapping = ADAPTERS[asset["adapter"]](Path(asset["file"]), asset["column_mapping"])
     col = {field: table[mapping[field]] if field in mapping else "" for field in _MAPPED_FIELDS}
@@ -129,50 +122,21 @@ def _read_asset(asset: dict, alleles: frozenset[str]) -> pd.DataFrame:
         )
     meaning = src["source_label"].map(asset["label_semantics"])
 
-    convention = asset["cdr3_boundary_convention"] or identity.UNDECLARED
-    cdr3 = _map_unique(
-        list(zip(src["source_cdr3b"], src["source_chain"])),
-        lambda seq, chain: identity.canon_cdr3(seq, convention, chain),
-    )
-    epitope = _map_unique([(e,) for e in src["source_epitope"]], identity.canon_epitope)
-    hla = _map_unique([(h,) for h in src["source_hla"]], lambda h: identity.canon_hla(h, alleles))
-
-    canon = pd.DataFrame(
-        {
-            "label_meaning": meaning,
-            "label_class": meaning.map(LABEL_CLASSES),
-            # Three-way, because "unknown" and "declared as X" must stay distinct (§3.1):
-            # the raw declaration stays in source_tcr_species and this flag is true only
-            # when the source positively declares a species other than human.
-            "species_declared_non_human": [
-                bool(s.strip()) and s.strip().lower() not in HUMAN
-                for s in src["source_tcr_species"]
-            ],
-            "cdr3_canon": [c.canon for c in cdr3],
-            "cdr3_reason": [c.reason for c in cdr3],
-            "cdr3_boundary_convention": [c.convention for c in cdr3],
-            "cdr3_conversion_basis": [c.basis for c in cdr3],
-            # §4.2.2: what the canonical identity rests on, kept apart from the retention of
-            # the source record and from task eligibility. Never omitted, never collapsed.
-            "cdr3_identity_basis": [c.identity_basis for c in cdr3],
-            "cdr3_atypical_anchor": [c.atypical_anchor for c in cdr3],
-            "cdr3_length": [len(c.canon) for c in cdr3],
-            "epitope_canon": [e.canon for e in epitope],
-            "epitope_reason": [e.reason for e in epitope],
-            "epitope_length": [len(e.canon) for e in epitope],
-            "hla_canon": [h.canon for h in hla],
-            "hla_two_field": [h.two_field for h in hla],
-            "hla_reason": [h.reason for h in hla],
-            "hla_completion_basis": [h.basis for h in hla],
-            "hla_confirmed": [h.confirmed for h in hla],
-            "mhc_class": [h.mhc_class for h in hla],
-        },
-        index=table.index,
-    )
-    canon["entity_id"] = [
-        identity.entity_id(c, e, h) if c and e else ""
-        for c, e, h in zip(canon["cdr3_canon"], canon["epitope_canon"], canon["hla_canon"])
+    canon = canonical_columns(src, alleles)
+    # The legacy bundle audit reconstructs IDs at the source resolution.
+    canon["entity_id"] = entity_ids(canon, canon["hla_canon"])
+    canon["label_meaning"] = meaning
+    canon["label_class"] = meaning.map(LABEL_CLASSES)
+    # The legacy manifest field is retained as metadata only.
+    canon["cdr3_boundary_convention"] = asset["cdr3_boundary_convention"] or identity.UNDECLARED
+    canon["cdr3_identity_basis"] = [
+        identity.FORMAT_ASSUMED if seq else identity.UNRESOLVED for seq in canon["cdr3_canon"]
     ]
+    canon["cdr3_conversion_basis"] = [
+        ("first_c: added C and F" if padded else "first_c: kept") if seq else ""
+        for seq, padded in zip(canon["cdr3_canon"], canon["cdr3_padded"])
+    ]
+    canon["cdr3_atypical_anchor"] = ""
     lineage = pd.DataFrame(
         {
             "asset_id": asset["asset_id"],
@@ -221,36 +185,7 @@ def _add_relations(ev: pd.DataFrame) -> None:
         for (pub, ent), cluster in zip(pub_triplet, ev["evidence_cluster_id"])
     ]
 
-    # A reliable positive contradicted by an experimental negative: isolate both records,
-    # no majority vote (§4.1.5). The conflict key is fixed here as a versioned policy, the
-    # way §4.7 requires of the multi-target key: the canonical triplet, plus the pair
-    # (CDR3beta, epitope) when the negative carries no known restriction - such a negative
-    # cannot be narrowed to one allele, so it contradicts every positive for that pair.
-    # A negative under a different known HLA is a different restriction and no conflict.
-    negative = ev["label_class"] == "experimental_negative"
-    pair = list(zip(ev["cdr3_canon"], ev["epitope_canon"]))
-    ev["_pair"] = [p if all(p) else None for p in pair]
-    entity = ev["entity_id"].where(ev["entity_id"] != "")
-    conflicting_triplets = set(entity[ev["reliable_positive"]].dropna()) & set(
-        entity[negative].dropna()
-    )
-    conflicting_pairs = set(
-        ev.loc[negative & ~ev["hla_confirmed"], "_pair"].dropna()
-    ) & set(ev.loc[ev["reliable_positive"], "_pair"].dropna())
-    ev["conflict_isolated"] = (
-        ev["entity_id"].isin(conflicting_triplets) & (ev["entity_id"] != "")
-    ) | (ev["_pair"].isin(conflicting_pairs) & ev["_pair"].notna())
-    del ev["_pair"]
-
-    # Multi-target is keyed on canonical epitope identity: the same epitope under different
-    # HLA is not a second target (§4.7).
-    targets = (
-        ev.loc[ev["reliable_positive"] & (ev["cdr3_canon"] != "") & (ev["epitope_canon"] != "")]
-        .groupby("cdr3_canon")["epitope_canon"]
-        .nunique()
-    )
-    ev["distinct_epitopes"] = ev["cdr3_canon"].map(targets).fillna(0).astype(int)
-    ev["multi_target"] = ev["distinct_epitopes"] > 1
+    add_relations(ev, ev["label_class"] == "experimental_negative")
     # beta-only observation is never proof of cross-reactivity of a whole alpha-beta TCR
     # (§4.7, §12 L6); the two flags are recorded separately and never conflated. V1 has no
     # input channel for a source-declared confirmation, so the confirmed flag stays false.
@@ -261,59 +196,9 @@ def _add_relations(ev: pd.DataFrame) -> None:
 # --- eligibility (§4.2, §4.3, §4.4, §4.6, §4.7) -----------------------------------------
 
 
-def _reasons(row, cfg: Config, donor: bool) -> tuple[str, ...]:
-    """Why this Evidence Record is not eligible, in spec order; empty means eligible."""
-    out = []
-    if row.label_class != "positive":
-        out.append("label_not_reliable_positive")
-    if row.species_declared_non_human:
-        # §4.2 [L]: the canonical junction convention is defined for human TRB and must not
-        # be carried over to another species, so a record that declares one is out of the
-        # strict task. It stays a reliable positive and keeps its PKB relation.
-        out.append("species_not_human")
-    if row.cdr3_reason:
-        out.append(row.cdr3_reason)
-    if row.epitope_reason:
-        out.append(row.epitope_reason)
-    if row.conflict_isolated:
-        out.append("evidence_conflict_isolated")
-
-    if donor:
-        # AS donors need no target epitope length, MHC range or complete HLA restriction;
-        # a known multi-target CDR3beta is excluded under both policies (§4.6, §4.7).
-        if row.multi_target:
-            out.append("multi_target_donor_excluded")
-        return tuple(out)
-
-    if row.hla_reason:
-        out.append(row.hla_reason)
-    rng = cfg.task.cdr3_length_range
-    if row.cdr3_canon and rng is not None and not rng[0] <= row.cdr3_length <= rng[1]:
-        out.append("cdr3_length_out_of_task_range")
-    if row.epitope_canon and row.epitope_length not in cfg.task.epitope_lengths:
-        out.append("epitope_length_out_of_task")
-    if row.multi_target and cfg.task.cross_reactivity == "strict_exclusion":
-        out.append("cross_reactivity_strict_exclusion")
-    return tuple(out)
-
-
 def _add_eligibility(ev: pd.DataFrame, cfg: Config) -> None:
-    """Final Positive and AS Donor eligibility, decided and recorded separately (§4.6).
-
-    Task length limits are not statements about biological legality: a record outside
-    `task.cdr3_length_range` or `task.epitope_lengths` keeps its canonical identity and can
-    still be a donor and enter the PKB (§4.2, §4.3).
-
-    §4.6 requires `cdr3_identity_basis in {source_declared, format_assumed}` for either
-    eligibility, and that `format_assumed` and an atypical anchor do not lower it. Both hold
-    by construction and need no separate test: `unresolved` is exactly the state that carries
-    a `cdr3_reason`, which `_reasons` already rejects on, while the other two carry none.
-    """
-    rows = list(ev.itertuples(index=False))
-    ev["final_positive_rejections"] = [_reasons(r, cfg, donor=False) for r in rows]
-    ev["as_donor_rejections"] = [_reasons(r, cfg, donor=True) for r in rows]
-    ev["final_positive_eligible"] = [not r for r in ev["final_positive_rejections"]]
-    ev["as_donor_eligible"] = [not r for r in ev["as_donor_rejections"]]
+    add_eligibility(ev, cfg.task.cdr3_length_range, cfg.task.epitope_lengths,
+                    cfg.task.cross_reactivity == "strict_exclusion")
     # Positives that would qualify but for the multi-target judgement (§8.2, §9).
     ev["final_positive_lost_to_multi_target"] = [
         r == ("cross_reactivity_strict_exclusion",) for r in ev["final_positive_rejections"]
@@ -383,10 +268,7 @@ def _retention(ev: pd.DataFrame) -> dict:
             for k, v in ev.loc[ev["cdr3_atypical_anchor"] != "", "cdr3_atypical_anchor"]
             .value_counts().items()
         },
-        "cdr3_anchor_restored_from_declaration": int(
-            ((ev["cdr3_boundary_convention"] == identity.ANCHOR_TRIMMED_CF)
-             & (ev["cdr3_canon"] != "")).sum()
-        ),
+        "cdr3_padded": int(ev["cdr3_padded"].sum()),
         "final_positive_lost_to_multi_target": int(ev["final_positive_lost_to_multi_target"].sum()),
         "as_donor_lost_to_multi_target": int(ev["as_donor_lost_to_multi_target"].sum()),
         "conflict_isolated": int(ev["conflict_isolated"].sum()),

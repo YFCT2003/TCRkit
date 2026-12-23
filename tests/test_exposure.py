@@ -2,7 +2,7 @@
 and the per-source coverage status (spec §3.1, §4.2, §4.8, §8.2)."""
 import pytest
 
-from conftest import edit_json, edit_yaml
+from conftest import edit_json, edit_yaml, ref_row, write_reference
 from tcrkit.curation import curate
 from tcrkit.exposure import (
     ALL_DIMENSIONS,
@@ -96,13 +96,10 @@ def test_no_exposure_found_only_when_everything_was_comparable(cur):
     assert (found["matched"].map(len) == 0).all()
 
 
-def test_unverifiable_when_canonicalisation_failed(cur):
-    """§4.2, §4.8: a record kept out of the strict task still enters the exposure index, and
-    its conclusion is `unverifiable` - never "not exposed"."""
+def test_trimmed_sequence_matches_its_canonical_form(cur):
     row = state(cur, "ASSPDRGEQY", "cdr3")
-    assert row["state"] == UNVERIFIABLE
-    assert cur.evidence.loc[cur.evidence["source_cdr3b"] == "ASSPDRGEQY",
-                            "cdr3_reason"].iloc[0] == "cdr3_boundary_unknown"
+    assert row["state"] == CONFIRMED
+    assert row["matched"] == ("CASSPDRGEQYF",)
 
 
 def test_unverifiable_and_possible_are_never_counted_as_no_exposure_found(cur):
@@ -194,8 +191,8 @@ def test_the_five_kinds_of_reference_record_are_handled_separately(cur):
                      "CASSLEGGKAFF": "both"}
     test_only = cur.exposure[cur.exposure["role"] == "test"]
     assert len(test_only) > 0 and set(test_only["role"]) == {"test"}
-    missing = state(cur, "ASSPDRGEQY", "cdr3")
-    assert missing["state"] == UNVERIFIABLE and missing["entity_id"] == ""
+    missing = state(cur, "CASSKDRGNEQFF", "exact_triplet")
+    assert missing["state"] == UNVERIFIABLE and missing["matched"] == ()
 
 
 def test_the_original_split_identity_is_kept_and_reported_per_split(cur):
@@ -251,7 +248,7 @@ def test_test_split_exposure_is_reported_but_not_part_of_development_exposure(cu
     # this model's test records hold no corpus candidate, so they contribute nothing at all
     assert exposed_candidates(cur.exposure, "epitope", roles={"test"}) == set()
     assert cur.exposure_report["models"]["mini_ref"]["development_exposure"] == {
-        "splits": ["train", "validation"], "records": 10, "unverifiable_records": 2}
+        "splits": ["train", "validation"], "records": 10, "unverifiable_records": 1}
 
 
 # --- coverage status (§4.8) ---------------------------------------------------------------
@@ -263,12 +260,12 @@ def test_coverage_reports_every_source_with_its_unverifiable_count(cur):
     coverage = cur.coverage.set_index("role")
     assert list(coverage.index) == ["test", "train", "validation"]
     assert coverage.loc["train", "records"] == 7
-    # the anchor-trimmed record and the one with no HLA at all
-    assert coverage.loc["train", "unverifiable_records"] == 2
-    assert coverage.loc["test", "unverifiable_records"] == 2
+    # The only remaining unverifiable record has no HLA.
+    assert coverage.loc["train", "unverifiable_records"] == 1
+    assert coverage.loc["test", "unverifiable_records"] == 0
     assert coverage.loc["validation", "unverifiable_records"] == 0
     rates = cur.exposure_report["models"]["mini_ref"]["by_split"]["train"]["normalisation"]
-    assert rates["cdr3_rate"] == round(6 / 7, 4) and rates["epitope_rate"] == 1.0
+    assert rates["cdr3_rate"] == 1.0 and rates["epitope_rate"] == 1.0
 
 
 def test_a_declared_complete_source_is_never_treated_as_verified_complete(cur):
@@ -282,9 +279,7 @@ def test_a_declared_complete_source_is_never_treated_as_verified_complete(cur):
 
 def test_an_unverifiable_development_record_forbids_verified_complete(mini):
     """§4.8 [H]: one `unverifiable` record in train + validation degrades the model to
-    `partial`, with a locatable reason. The cross-source writing convention of §4.2 is
-    exactly this case: the reference writes the trimmed form of a corpus candidate, so the
-    model cannot reach `verified_complete`."""
+    `partial`, with a locatable reason (missing HLA)."""
     edit_json(mini / "reference_manifest.json",
               lambda m: m["reference_model"].update(coverage_status="verified_complete"))
     cur = curated(mini)
@@ -295,27 +290,18 @@ def test_an_unverifiable_development_record_forbids_verified_complete(mini):
     assert cur.exposure_report["degraded_sources"] == {"mini_ref": model["degradation_reason"]}
     assert cur.exposure_report["verified_complete_models"] == []
     reasons = model["by_split"]["train"]["unverifiable_reasons"]
-    assert reasons == {"cdr3_boundary_unknown": 1, "hla_missing": 1}
+    assert reasons == {"hla_missing": 1}
 
 
 def test_unverifiable_records_in_test_alone_do_not_change_the_coverage_status(mini):
     """§4.8 [H]: the strict guarantee does not rest on `test`, so its `unverifiable` records
     are reported and change nothing."""
-    train = mini / "ref_train.csv"
-    unverifiable_rows = ("ASSPDRGEQY,", "CASSKDRGNEQFF,")  # no convention declared; no HLA
-    kept = [line for line in train.read_text(encoding="utf-8").strip("\n").split("\n")
-            if not line.startswith(unverifiable_rows)]
-    train.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
-    edit_json(mini / "reference_manifest.json", lambda m: (
-        m["reference_model"].update(coverage_status="verified_complete"),
-        m["inputs"][0].update(sha256=sha256_file(train),
-                             expected_counts={"row_count": 5, "accepted_count": 5,
-                                              "label_counts": {"0": 2, "1": 3}}),
-    ))
+    write_reference(mini, train=[ref_row("ASSPDRGEQY", "NLVPMVATV")],
+                    test=[ref_row("CASS*AGF", "GILGFVFTL")], coverage="verified_complete")
     cur = curated(mini)
     coverage = cur.coverage.set_index("role")
     assert coverage.loc["train", "unverifiable_records"] == 0
-    assert coverage.loc["test", "unverifiable_records"] == 2
+    assert coverage.loc["test", "unverifiable_records"] == 1
     model = cur.exposure_report["models"]["mini_ref"]
     assert model["coverage_status"] == "verified_complete"
     assert model["degradation_reason"] == ""
@@ -331,36 +317,30 @@ def test_the_report_holds_the_four_state_matrix_per_model_and_split(cur):
     train = report["models"]["mini_ref"]["by_split"]["train"]
     assert set(train["dimensions"]) == set(ALL_DIMENSIONS)
     assert sum(train["dimensions"]["cdr3"].values()) == train["records"]
-    assert train["unverifiable_reasons"] == {"cdr3_boundary_unknown": 1, "hla_missing": 1}
+    assert train["unverifiable_reasons"] == {"hla_missing": 1}
     assert train["historical_label"] == {"both": 2, "negative": 1, "positive": 4}
 
 
 def test_the_report_discloses_what_each_source_identity_rests_on(cur):
-    """§4.8, §8.2 (Rev 1.4): per source, the three-state `cdr3_identity_basis` distribution,
-    the atypical-anchor count and the compatibility assumption its verdicts depend on."""
+    """The per-source report discloses the leading C assumption."""
     report = cur.exposure_report
     train = report["models"]["mini_ref"]["by_split"]["train"]
-    # PISTE declares no convention, so its canonical identities are format_assumed and the
-    # rest could not be resolved. Nothing here is source_declared.
     assert train["declared_cdr3_boundary_conventions"] == ["undeclared"]
-    assert train["cdr3_identity_basis"] == {"format_assumed": 6, "unresolved": 1}
+    assert train["cdr3_identity_basis"] == {"format_assumed": 7}
     assert sum(train["cdr3_identity_basis"].values()) == train["records"]
     assert train["cdr3_atypical_anchor"] == 0
     assert report["compatibility_assumptions"] == {
-        "format_assumed": "default_anchor_inclusive_cf"
+        "format_assumed": "first_c"
     }
 
 
-def test_a_declared_source_identity_is_told_apart_from_an_assumed_one(mini):
-    """§4.2.2: the same sequences, now with a traceable source declaration behind them, are
-    `source_declared` rather than resting on the default compatibility assumption."""
+def test_legacy_declaration_is_metadata_only(mini):
     edit_json(mini / "reference_manifest.json",
               lambda m: m["reference_model"].update(cdr3_boundary_convention="anchor_inclusive"))
     train = curated(mini).exposure_report["models"]["mini_ref"]["by_split"]["train"]
     assert train["declared_cdr3_boundary_conventions"] == ["anchor_inclusive"]
-    # under the declaration the one unresolved record is kept verbatim as an atypical anchor
-    assert train["cdr3_identity_basis"] == {"source_declared": 7}
-    assert train["cdr3_atypical_anchor"] == 1
+    assert train["cdr3_identity_basis"] == {"format_assumed": 7}
+    assert train["cdr3_atypical_anchor"] == 0
 
 
 def test_identity_basis_does_not_change_the_four_state_verdict(mini):

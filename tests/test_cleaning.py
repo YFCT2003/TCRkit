@@ -1,0 +1,87 @@
+"""User eligibility is decided after normalization, without discarding evidence."""
+import pytest
+
+from tcrkit.cleaning import clean_user, normalize
+from tcrkit.readers import read_csv
+
+
+def clean(tmp_path, *rows):
+    path = tmp_path / "samples.csv"
+    path.write_text("CDR3beta,Epitope,HLA,Label,chain,tcr_species\n" + "\n".join(rows),
+                    encoding="utf-8")
+    return clean_user(normalize(read_csv(path), frozenset({"A*02:01", "B*07:02"})))
+
+
+def test_length_filter_uses_canonical_sequence_and_invalid_rows_are_never_donors(tmp_path):
+    table = clean(tmp_path, *(f"{seq},GILGFVFTL,A*02:01,1,{chain},human" for seq, chain in [
+        ("A" * 7, ""), ("A" * 8, ""), ("D" * 18, ""), ("E" * 19, ""),
+        ("", ""), ("AXX", ""), ("CAAAAAAAAF", "TRA"),
+    ]))
+    assert table["cdr3_length"].tolist() == [9, 10, 20, 21, 0, 0, 0]
+    assert table["final_positive_eligible"].tolist() == [False, True, True, False] + [False] * 3
+    assert not table["as_donor_eligible"].iloc[4:].any()
+
+
+def test_deduplicate_normalized_triplets_and_isolate_conflicts(tmp_path):
+    table = clean(tmp_path,
+                  "ASSLGQETQY,GILGFVFTL,A02:01,1,TRB,human",
+                  "CASSLGQETQYF,GILGFVFTL,HLA-A*02:01,1,,",
+                  "CASSLGQETQYF,GILGFVFTL,B*07:02,0,,",
+                  "CASSWWWWWWF,GILGFVFTL,A*02:01,1,,",
+                  "ASSWWWWWW,GILGFVFTL,,0,,",
+                  "CASSRRRRRRF,GILGFVFTL,A*02:01,1,,",
+                  "ASSRRRRRR,GILGFVFTL,A*02:01,0,,")
+    assert table["final_positive_eligible"].sum() == 1
+    assert table["as_donor_eligible"].sum() == 1
+    assert table["conflict_isolated"].tolist() == [False] * 3 + [True] * 4
+    assert table["reliable_positive"].sum() == 4
+
+
+def test_keep_positive_evidence_before_task_filters(tmp_path):
+    table = clean(tmp_path,
+                  "CASSWWWWWWF,GILGFVFTL,A*02:01,1,,mouse",
+                  "CASSRRRRRRF,GILGFVFTL,,1,,human",
+                  "CASSYYYYYYF,GILGFVFTL,A*99:99,1,,",
+                  "CASSTTTTTTF,GILGFVFTL,A*02:01,1,,",
+                  "CASSTTTTTTF,NLVPMVATVK,A*02:01,1,,")
+    assert table["reliable_positive"].all()
+    assert not table["final_positive_eligible"].any()
+    assert table["as_donor_eligible"].tolist() == [False, True, True, False, False]
+
+
+def test_same_two_field_hla_deduplicates_without_losing_resolution(tmp_path):
+    table = clean(tmp_path,
+                  "CASSLGQETQYF,GILGFVFTL,A*02:01,1,,",
+                  "CASSLGQETQYF,GILGFVFTL,HLA-A*02:01:01:01,1,,",
+                  "CASSLGQETQYF,GILGFVFTL,B*07:02,1,,")
+    assert table["reliable_positive"].all()
+    assert table["hla_canon"].tolist() == ["HLA-A*02:01", "HLA-A*02:01:01:01", "HLA-B*07:02"]
+    for prefix in ("final_positive", "as_donor"):
+        assert table[f"{prefix}_eligible"].tolist() == [True, False, True]
+        assert table[f"{prefix}_rejections"].iloc[1] == ("duplicate_triplet",)
+
+
+@pytest.mark.parametrize("negative,isolated", [
+    ("HLA-A*02:01:01:01", [True, True, False]),
+    ("B*07:02", [False, True, True]),
+    ("", [True, True, True]),
+    ("A*02", [True, True, True]),
+    ("A*99:99", [True, True, True]),
+])
+def test_conflict_isolation_respects_two_field_restriction(tmp_path, negative, isolated):
+    table = clean(tmp_path,
+                  "CASSLGQETQYF,GILGFVFTL,A*02:01,1,,",
+                  f"CASSLGQETQYF,GILGFVFTL,{negative},0,,",
+                  "CASSLGQETQYF,GILGFVFTL,B*07:02,1,,")
+    assert table["conflict_isolated"].tolist() == isolated
+    for flag in ("final_positive_eligible", "as_donor_eligible"):
+        assert table[flag].tolist() == [not value for value in isolated]
+
+
+@pytest.mark.parametrize("species", [
+    "human", "Homo sapiens", "HomoSapiens", "Homo_sapiens", " HOMO-SAPIENS ", "9606",
+])
+def test_human_species_spellings_keep_positives_and_donors(tmp_path, species):
+    table = clean(tmp_path, f"CASSLGQETQYF,GILGFVFTL,A*02:01,1,,{species}")
+    assert table["final_positive_eligible"].all()
+    assert table["as_donor_eligible"].all()

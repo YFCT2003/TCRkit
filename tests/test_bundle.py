@@ -203,7 +203,7 @@ def test_a_source_without_a_verified_history_gets_no_reference_unseen_claim(bund
 def test_a_degraded_source_is_listed_with_its_reason(mini):
     """§4.8 [H] / §7.2: a source that declares `verified_complete` but whose Development
     Exposure holds an unverifiable record is listed as degraded, with the reason."""
-    result = built(mini, train=[ref_row("CATSSTGTGGGETQY", "GILGFVFTL")],
+    result = built(mini, train=[ref_row("CATS*GTGGGETQY", "GILGFVFTL")],
                    coverage="verified_complete")
     certificate = read(result.path / "reports" / "certificate.json")
     assert result.status == "certified_pass_with_warnings"
@@ -435,7 +435,7 @@ def test_the_certificate_gives_the_measured_counts_its_limitations_need(bundle):
     of identities resting on it, and L3's gap is the measured count, not an estimate."""
     disclosures = read(bundle.path / "reports" / "certificate.json")[
         "measured_limitation_disclosures"]
-    assert disclosures["L16"]["assumption"] == "default_anchor_inclusive_cf"
+    assert disclosures["L16"]["assumption"] == "first_c"
     assert disclosures["L16"]["cdr3_identity_basis"]
     assert isinstance(disclosures["L16"]["identities_resting_on_the_assumption"], int)
     assert isinstance(

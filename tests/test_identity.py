@@ -2,13 +2,6 @@
 import pytest
 
 from tcrkit.identity import (
-    ANCHOR_INCLUSIVE,
-    ANCHOR_TRIMMED,
-    ANCHOR_TRIMMED_CF,
-    FORMAT_ASSUMED,
-    SOURCE_DECLARED,
-    UNDECLARED,
-    UNRESOLVED,
     canon_cdr3,
     canon_epitope,
     canon_hla,
@@ -30,70 +23,17 @@ ALLELES = frozenset({
 # --- CDR3beta (§4.2) -------------------------------------------------------------------
 
 
-def test_undeclared_anchor_inclusive_sequence_is_taken_under_the_named_assumption():
-    """§4.2.3 B4: accepted as it stands, but the assumption it rests on is recorded."""
-    c = canon_cdr3("CASSIRSSYEQYF")
-    assert (c.canon, c.reason, c.convention) == ("CASSIRSSYEQYF", "", UNDECLARED)
-    assert c.identity_basis == FORMAT_ASSUMED
-    assert "default_anchor_inclusive_cf" in c.basis
-    assert "not source evidence" in c.basis
-
-
-def test_declared_anchor_inclusive_sequence_rests_on_the_declaration():
-    """§4.2.3 B1: the same sequence, but its identity now has a source declaration behind it."""
-    c = canon_cdr3("CASSIRSSYEQYF", ANCHOR_INCLUSIVE)
-    assert (c.canon, c.identity_basis, c.atypical_anchor) == (
-        "CASSIRSSYEQYF", SOURCE_DECLARED, "")
-
-
-def test_case_and_whitespace_are_normalised():
-    assert canon_cdr3(" cassirssyeqyf ").canon == "CASSIRSSYEQYF"
-
-
-@pytest.mark.parametrize("raw", ["CATSSTGTGGGETQY", "CASSGTSYGYT", "ASSIRSSYEQYF", "ASSIRSSYEQY",
-                                 "CASSLGQAYEQYV"])
-def test_undeclared_convention_never_adds_or_removes_anchor_residues(raw):
-    """Ruling 7 and §4.2.3 B5: a differing terminal residue is not evidence of a convention.
-
-    `C...YV` is included deliberately: it may be a real TRBJ2-7*02 junction, but with no
-    source declaration it is indistinguishable from a trimmed or truncated writing, so V1
-    does not release it (final ruling, §4.2.3 B5).
-    """
-    c = canon_cdr3(raw, UNDECLARED)
-    assert (c.canon, c.reason, c.identity_basis) == ("", "cdr3_boundary_unknown", UNRESOLVED)
-
-
-def test_declared_anchor_trimmed_cf_is_restored_with_its_basis():
-    """§4.2.3 B3a: the source states the omitted residues, so restoring them is determinate."""
-    c = canon_cdr3("ASSIRSSYEQY", ANCHOR_TRIMMED_CF)
-    assert (c.canon, c.convention, c.identity_basis) == (
-        "CASSIRSSYEQYF", ANCHOR_TRIMMED_CF, SOURCE_DECLARED)
-    assert "the omitted residues are C and F" in c.basis
-
-
-def test_declared_anchor_trimmed_without_the_residues_is_unresolved():
-    """§4.2.3 B3b (final ruling 1): declaring only that the anchors were omitted does not say
-    which they were, so no restoration is determinate and nothing is guessed."""
-    c = canon_cdr3("ASSIRSSYEQY", ANCHOR_TRIMMED)
-    assert (c.canon, c.reason, c.identity_basis) == (
-        "", "cdr3_anchor_residues_undeclared", UNRESOLVED)
-
-
-@pytest.mark.parametrize(
-    "raw, end",
-    [
-        ("CASSLGQAYEQYV", "j_anchor"),   # the TRBJ2-7*02 case: J-PHE 118 replaced by Val
-        ("ASSIRSSYEQYF", "c_anchor"),
-        ("ASSIRSSYEQYV", "both"),
-    ],
-)
-def test_declared_anchor_inclusive_keeps_an_atypical_anchor_verbatim(raw, end):
-    """§4.2.3 B2: under that declaration the terminal residue is real, not a defect. It is
-    kept as it stands, flagged, and its eligibility is unaffected."""
-    c = canon_cdr3(raw, ANCHOR_INCLUSIVE)
-    assert (c.canon, c.reason) == (raw, "")
-    assert (c.identity_basis, c.atypical_anchor) == (SOURCE_DECLARED, end)
-    assert "not rewritten" in c.basis
+@pytest.mark.parametrize("raw,expected,padded", [
+    (" cassirssyeqyf ", "CASSIRSSYEQYF", False),
+    ("CASSLGQAYEQYV", "CASSLGQAYEQYV", False),
+    ("CATSSTGTGGGETQY", "CATSSTGTGGGETQY", False),
+    ("ASSIRSSYEQY", "CASSIRSSYEQYF", True),
+    ("ASSIRSSYEQYF", "CASSIRSSYEQYFF", True),
+])
+def test_first_c_is_the_only_boundary_test(raw, expected, padded):
+    result = canon_cdr3(raw)
+    assert (result.canon, result.padded, result.reason) == (expected, padded, "")
+    assert canon_cdr3(result.canon).canon == expected
 
 
 @pytest.mark.parametrize(
@@ -114,11 +54,6 @@ def test_sequences_excluded_from_the_strict_task(raw, reason):
 def test_declared_chain_other_than_trb_is_a_conflict():
     assert canon_cdr3("CAVDIETSGSRLTF", chain="TRA").reason == "cdr3_chain_conflict"
     assert canon_cdr3("CASSIRSSYEQYF", chain="TRB").canon == "CASSIRSSYEQYF"
-
-
-def test_unknown_convention_is_a_programming_error():
-    with pytest.raises(ValueError, match="convention"):
-        canon_cdr3("CASSIRSSYEQYF", "anchor_guessed")
 
 
 # --- Epitope (§4.3) --------------------------------------------------------------------

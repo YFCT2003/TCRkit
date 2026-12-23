@@ -1,17 +1,18 @@
-"""Command-line entry point. Exit codes: 0 certified pass (warnings included), 2 infeasible,
-3 failed, 4 configuration/input error (spec §7.2, §9, architecture §6).
+"""CLI for CSV builds and legacy run bundles.
 
-The subcommands are fixed at `validate`, `build`, `sample` and `audit`: no per-stage
-subcommand and no `--stop-after` (ruling 2 of `.scratch/tcrkit-v1/spec.md` §2).
+Exit codes: 0 success, 2 infeasible, 3 failed, 4 configuration or input error.
 """
 from __future__ import annotations
 
 import argparse
 import sys
+from collections import Counter
 from pathlib import Path
 
+from tcrkit.cleaning import clean_user
 from tcrkit.config import ConfigError
 from tcrkit.io import InputError
+from tcrkit.readers import read_inputs
 from tcrkit.run import audit_run, run, validate
 
 EXIT_CONFIG_ERROR = 4
@@ -47,7 +48,43 @@ def _validate(args) -> int:
 
 
 def _build(args) -> int:
-    return _run(args, reuse=None)
+    if args.config is not None:
+        if args.out is None or args.ref:
+            print("tcrkit build: --config requires --out and cannot use --ref", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        args.resources = args.resources or Path("resources")
+        return _run(args, reuse=None)
+    if not args.ref:
+        print("tcrkit build: CSV input requires --ref TRAIN.csv [TRAIN.csv ...]", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    if args.out is not None:
+        print("tcrkit build: remove --out for CSV input. The output directory is output/.",
+              file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    if args.resources is not None:
+        print("tcrkit build: remove --resources for CSV input. HLA resources are located "
+              "automatically.", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    try:
+        user, references = read_inputs(args.data, args.ref)
+    except InputError as exc:
+        print(f"tcrkit build: {exc}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    print("CDR3beta uses the leading C heuristic. Trimmed sequences starting with C "
+          "may miss padding and complete non-C sequences may receive extra C/F.")
+    cleaned = clean_user(user)
+    rejected = cleaned.loc[cleaned["reliable_positive"], "final_positive_rejections"]
+    counts = Counter(reason for row in rejected for reason in row)
+    positives = cleaned["final_positive_eligible"].sum()
+    print(f"{args.data}: human MHC-I, 9-mer, CDR3beta length 10-20, "
+          f"positives={positives}, references={len(references)}",
+          *(f"{key}={n}" for key, n in counts.items()))
+    if not positives:
+        print(f"{args.data}: no eligible positives. Check the filter counts above and "
+              "provide matching Label=1 rows with valid HLA-A/B/C alleles.", file=sys.stderr)
+        return 2
+    print("CSV input processed. Splitting and export are not implemented yet.", file=sys.stderr)
+    return 3
 
 
 def _sample(args) -> int:
@@ -102,10 +139,13 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--resources", **resources)
     v.set_defaults(func=_validate)
 
-    b = sub.add_parser("build", help="run Stages 1-4 and write a run bundle")
-    b.add_argument("--config", type=Path, required=True)
-    b.add_argument("--out", type=Path, required=True)
-    b.add_argument("--resources", **resources)
+    b = sub.add_parser("build", help="build from a user CSV and reference training CSVs")
+    source = b.add_mutually_exclusive_group(required=True)
+    source.add_argument("data", type=Path, nargs="?")
+    source.add_argument("--config", type=Path)
+    b.add_argument("--ref", type=Path, nargs="+", action="extend", metavar="TRAIN.csv")
+    b.add_argument("--out", type=Path)
+    b.add_argument("--resources", type=Path)
     b.set_defaults(func=_build)
 
     s = sub.add_parser("sample", help="rerun Stage 3 and the audit on an existing run's "

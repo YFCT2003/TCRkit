@@ -96,8 +96,7 @@ def write_reference(mini, train=(), validation=(), test=(), coverage="declared_c
 #
 # What it adds over the fixture: enough donor-only receptors for every split (§5.4.2), one
 # epitope in several Atomic Groups so Internal can be seen in Training, a second epitope for
-# External, and the two Rev 1.4 boundary shapes - an undeclared `C...YV` and an
-# anchor-trimmed form - whose end-to-end handling flips with the source's declaration.
+# External, one non-F ending kept verbatim and one sequence requiring C/F padding.
 
 # Reliable positives for a 10-mer: the task's epitope length keeps them out of the final
 # positives while they stay AS Donor eligible (§4.6), and they bind none of the task
@@ -119,11 +118,7 @@ ACCEPTANCE_CORPUS = [
     row("CASSTTTTTTTTF", "GILGFVFTL", antigen="Influenza"),
     row("CASSYYYYYYYYF", "NLVPMVATV", antigen="HHV"),
     row("CASSRRRRRRRRF", "NLVPMVATV", antigen="HHV"),
-    # §4.2.3 B5 / B2: an atypical J anchor. Undeclared it establishes no canonical identity;
-    # under a declared `anchor_inclusive` convention the V is a real residue.
     row("CASSLGQAYEQYV", "GILGFVFTL", antigen="Influenza"),
-    # §4.2.3 B3a / B3b: an anchor-trimmed form. Only `anchor_trimmed_cf` says which residues
-    # were omitted, and only then may they be restored.
     row("ASSLWEKLAKNIQY", "GILGFVFTL", antigen="Influenza"),
     *ACCEPTANCE_DONORS,
 ]
