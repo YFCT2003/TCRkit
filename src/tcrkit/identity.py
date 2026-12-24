@@ -7,17 +7,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")  # the 20 standard L-amino acids (§4.3)
+STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")  # the 20 standard L-amino acids
 
 BETA_CHAINS = {"TRB", "B", "BETA", "TCRB", "\u0392"}
-UNDECLARED = "undeclared"
-FORMAT_ASSUMED = "format_assumed"
-UNRESOLVED = "unresolved"
-DEFAULT_ANCHOR_ASSUMPTION = "first_c"
 
 
-# HLA loci. Final Positive Eligibility is restricted to the classical class I loci (§4.4);
-# the other loci are still recognised, so that their class is known for donor evidence.
+# Targets require classical class I loci. Other loci still inform donor ranking.
 CLASS_I_LOCI = frozenset({"A", "B", "C", "E", "F", "G"})
 CLASS_II_LOCI = frozenset(
     {"DRA", "DRB1", "DRB3", "DRB4", "DRB5", "DQA1", "DQA2", "DQB1", "DQB2",
@@ -29,31 +24,8 @@ _LOCI_BY_LENGTH = sorted(CLASS_I_LOCI | CLASS_II_LOCI, key=len, reverse=True)
 # Mouse MHC nomenclature, recognised only to report it as such instead of as unparsable.
 _NON_HUMAN_MHC = re.compile(r"^(H-?2|RT1|BOLA|SLA|MAMU|PATR|GOGO)[-*]", re.IGNORECASE)
 _ALLELE = re.compile(r"^HLA-(?P<locus>[A-Z]+[0-9]?)\*(?P<fields>[0-9]+(?::[0-9]+)*)(?P<suffix>[A-Z])?$")
-_GROUP_SUFFIX = frozenset("PG")        # P / G group designations (§4.4)
-_EXPRESSION_SUFFIX = frozenset("NQLSCA")  # not normally expressed (§4.4)
-
-# Every reason code this module can emit, with the text reports use (§8.2 data_retention).
-REASONS: dict[str, str] = {
-    "cdr3_missing": "no CDR3beta value in the source record",
-    "cdr3_chain_conflict": "source declares a chain other than TRB for this sequence",
-    "cdr3_internal_stop": "stop codon inside the sequence (non-productive)",
-    "cdr3_unresolved_residue": "residue outside the 20 standard L-amino acids",
-    "epitope_missing": "no epitope value in the source record",
-    "epitope_mixed_case": "mixed case may encode a modification or stereochemistry",
-    "epitope_nonstandard_residue": "residue outside the 20 standard L-amino acids",
-    "hla_missing": "no HLA value in the source record",
-    "hla_non_human": "non-human MHC nomenclature",
-    "hla_unparsable": "does not parse as an HLA allele designation",
-    "hla_ambiguous_multiple": "several alleles and the ambiguity cannot be resolved",
-    "hla_class_ii": "MHC class II allele; V1 defines no strict class II eligibility",
-    "hla_class_ii_pair": "MHC class II alpha/beta pair; V1 defines no strict class II eligibility",
-    "hla_locus_unsupported": "locus outside HLA-A/B/C",
-    "hla_low_resolution": "fewer than two fields (serological group or one-field type)",
-    "hla_group_designation": "P or G group designation, not a single allele",
-    "hla_abnormal_expression": "expression suffix: not a normally expressed allele",
-    "hla_allele_not_in_release": "syntactically valid but absent from the pinned IPD-IMGT/HLA "
-                                 "release; V1 resolves no historical alias (§12 L15)",
-}
+_GROUP_SUFFIX = frozenset("PG")        # P / G group designations
+_EXPRESSION_SUFFIX = frozenset("NQLSCA")  # not normally expressed
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,14 +44,12 @@ class Epitope:
 @dataclass(frozen=True, slots=True)
 class Hla:
     canon: str       # normalised spelling at the source's own resolution, for identity matching
-    two_field: str   # two-field classical class I allele, '' unless Final-Positive eligible (§4.4)
+    two_field: str   # verified classical class I allele, empty for ineligible targets
     mhc_class: str   # 'I' | 'II' | '' (unknown)
     reason: str      # '' when two_field is set
     basis: str       # spelling repairs applied; '' when the source spelling was already canonical
-    # One unambiguous restriction, confirmed allele by allele against the pinned release.
-    # False whenever the restriction is missing, ambiguous, below two fields, a group
-    # designation or absent from the release - the "HLA 缺失或不完全明确" of §4.5, which makes
-    # a positive relation Partial rather than Full.
+    # Missing, ambiguous or unverified restrictions cannot rule out label conflicts
+    # with a different HLA for the same receptor and peptide.
     confirmed: bool = False
 
 
@@ -104,7 +74,7 @@ def canon_cdr3(raw: str, *, chain: str = "") -> Cdr3:
 
 
 def canon_epitope(raw: str) -> Epitope:
-    """Canonical epitope: an unmodified linear peptide over the 20 standard residues (§4.3).
+    """Canonical epitope: an unmodified linear peptide over the 20 standard residues.
 
     Case and whitespace are normalised deterministically. Mixed case is not normalised
     away: it may encode a modification or stereochemistry, and a modified ligand must not
@@ -123,7 +93,7 @@ def canon_epitope(raw: str) -> Epitope:
 
 def complete_hla_spelling(raw: str) -> tuple[str, str]:
     """Repair the two incomplete HLA spellings found in real sources: a missing `HLA-`
-    prefix and a missing `*` separator (§4.4). Both repairs are syntactic and the locus
+    prefix and a missing `*` separator. Both repairs are syntactic and the locus
     is matched against the known locus list, so neither invents resolution; the returned
     basis records what was changed. Validation against the pinned release happens after.
     """
@@ -154,8 +124,7 @@ def _canon_one_hla(raw: str, alleles: frozenset[str]) -> Hla:
 
     locus, fields, suffix = m["locus"], m["fields"].split(":"), m["suffix"] or ""
     mhc_class = "I" if locus in CLASS_I_LOCI else "II" if locus in CLASS_II_LOCI else ""
-    # Existence is checked at every locus, not only the ones the task targets: it decides
-    # whether the restriction is known (§4.5 Full) and is independent of eligibility (§4.4).
+    # Check identity at every locus, including those ineligible as targets.
     two_field = f"{locus}*{fields[0]}:{fields[1]}" if len(fields) >= 2 else ""
     confirmed = not suffix and two_field in alleles
 
@@ -175,18 +144,11 @@ def _canon_one_hla(raw: str, alleles: frozenset[str]) -> Hla:
 
 
 def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:
-    """Resolve an HLA restriction against the pinned IPD-IMGT/HLA release (§4.4).
+    """Check the two-field allele against the pinned IPD-IMGT/HLA release.
 
-    A regular expression only decides syntax; existence is decided by `alleles`, the
-    two-field allele set of the pinned release. `two_field` is set only for a unique,
-    valid, normally expressed two-field HLA-A/B/C allele - the Final Positive requirement.
-    `canon` keeps the source's own resolution so that a record which is not Final-Positive
-    eligible still has an HLA identity for exposure matching.
-
-    V1 pins `Allelelist.txt` alone and resolves no historical alias, so an allele that was
-    renamed or deleted is reported as absent from the release rather than resolved: the
-    record is kept with a locatable reason and loses Final Positive Eligibility. Deferred
-    to a later version by §4.4 (Rev 1.3) and declared as §12 L15.
+    Preserve the source resolution in canon. Only an unambiguous, eligible
+    HLA-A/B/C allele receives a two_field value. The pinned list does not
+    supply historical aliases for renamed or deleted alleles.
     """
     if not "".join(raw.split()):
         return Hla("", "", "", "hla_missing", "")
@@ -200,7 +162,7 @@ def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:
     classes = {h.mhc_class for h in resolved}
     if classes == {"II"}:
         # An alpha/beta pair is one restriction and reliable evidence of class II, even
-        # though V1 defines no strict class II eligibility rules (§4.4). Several class I
+        # though V1 defines no strict class II eligibility rules. Several class I
         # alleles instead are alternatives, i.e. an ambiguity, and never a known restriction.
         return Hla(canon, "", "II", "hla_class_ii_pair", basis, all(h.confirmed for h in resolved))
     return Hla(canon, "", "", "hla_ambiguous_multiple", basis)
@@ -228,26 +190,10 @@ def _digest(*parts: str) -> str:
 
 
 def entity_id(cdr3_canon: str, epitope_canon: str, hla_canon: str) -> str:
-    """Identity of a Canonical Entity: a function of the canonical triplet alone, so it is
-    stable across runs and input orderings and never a CSV row number (§3.2)."""
+    """Identify a normalized triplet independently of row order."""
     return _digest("entity", cdr3_canon, epitope_canon, hla_canon)
 
 
-def example_id(split: str, label: int, cdr3_canon: str, epitope_canon: str,
-               hla_canon: str) -> str:
-    """Identity of a Benchmark Example: its split, its label and its canonical triplet. A
-    function of content alone, so it is never a CSV row number (§3.2, §8.2)."""
-    return _digest("example", split, str(label), cdr3_canon, epitope_canon, hla_canon)
-
-
 def atomic_group_id(sequences: Iterable[str]) -> str:
-    """Identity of an Atomic Group: a function of its member sequences alone, so the same
-    component gets the same id across runs and input orderings (§3.2, §5.3)."""
+    """Derive a stable group ID from its members."""
     return _digest("atomic_group", *sorted(set(sequences)))
-
-
-def evidence_id(asset_id: str, source_values: tuple[str, ...], occurrence: int) -> str:
-    """Identity of an Evidence Record: its source asset and its raw values. `occurrence`
-    distinguishes rows of one asset whose source values are identical in every column,
-    which are interchangeable, so the set of ids does not depend on input order (§3.2)."""
-    return _digest("evidence", asset_id, *source_values, str(occurrence))

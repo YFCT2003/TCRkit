@@ -1,4 +1,6 @@
-"""Canonical triplet identity and stable identifiers (spec §4.2, §4.3, §4.4, §3.2)."""
+"""Canonical triplet identity and stable identifiers."""
+from pathlib import Path
+
 import pytest
 
 from tcrkit.identity import (
@@ -7,7 +9,6 @@ from tcrkit.identity import (
     canon_hla,
     complete_hla_spelling,
     entity_id,
-    evidence_id,
     load_alleles,
 )
 
@@ -20,7 +21,7 @@ ALLELES = frozenset({
 })
 
 
-# --- CDR3beta (§4.2) -------------------------------------------------------------------
+# CDR3beta
 
 
 @pytest.mark.parametrize("raw,expected,padded", [
@@ -56,7 +57,7 @@ def test_declared_chain_other_than_trb_is_a_conflict():
     assert canon_cdr3("CASSIRSSYEQYF", chain="TRB").canon == "CASSIRSSYEQYF"
 
 
-# --- Epitope (§4.3) --------------------------------------------------------------------
+# Epitope
 
 
 def test_epitope_case_and_whitespace_normalised():
@@ -79,14 +80,14 @@ def test_ligands_outside_the_strict_task(raw, reason):
 
 
 def test_mixed_case_is_not_de_modified_into_the_plain_peptide():
-    """§4.3: a modified ligand must not be stripped of its modification and treated as the
+    """A modified ligand must not be stripped of its modification and treated as the
     same peptide; mixed case may encode one, so it is kept out of the strict task."""
     modified = canon_epitope("GILGpFVFTL")
     assert (modified.canon, modified.reason) == ("", "epitope_mixed_case")
     assert canon_epitope("GILGFVFTL").canon != modified.canon
 
 
-# --- HLA (§4.4) ------------------------------------------------------------------------
+# HLA
 
 
 @pytest.mark.parametrize(
@@ -115,20 +116,16 @@ def test_two_field_class_i_allele_is_final_positive_eligible():
 
 
 def test_high_resolution_information_is_kept():
-    """§4.4: the two-field allele is the Final Positive requirement; the source's own
-    resolution is not thrown away."""
+    """Keep the source resolution alongside the two-field output."""
     h = canon_hla("HLA-A*02:01:01:01", ALLELES)
     assert (h.canon, h.two_field) == ("HLA-A*02:01:01:01", "HLA-A*02:01")
 
 
 def test_syntactically_valid_allele_absent_from_the_release_is_invalid():
-    """§4.4: a regular expression is not the only validation; existence comes from the
-    pinned IPD-IMGT/HLA release. A renamed or deleted allele lands here too: V1 pins
-    Allelelist.txt alone and resolves no historical alias, deferred by §4.4 (Rev 1.3) and
-    declared as §12 L15. It is reported, never resolved and never silently accepted."""
+    """A well-formed name must still exist in the pinned release."""
     h = canon_hla("HLA-A*02:999", ALLELES)
     assert (h.two_field, h.reason) == ("", "hla_allele_not_in_release")
-    assert h.canon == "HLA-A*02:999"  # identity kept for exposure matching
+    assert h.canon == "HLA-A*02:999"  # preserve the input spelling
 
 
 @pytest.mark.parametrize(
@@ -177,15 +174,15 @@ def test_class_ii_pair_keeps_an_identity_for_matching():
     ],
 )
 def test_confirmed_marks_a_restriction_the_release_knows(raw, confirmed):
-    """Section 4.5: Full needs a known restriction; missing, ambiguous or not fully
-    specified makes the positive relation Partial instead."""
+    """Only fully specified, verified restrictions are confirmed."""
     assert canon_hla(raw, ALLELES).confirmed is confirmed
 
 
-# --- Pinned release and identifiers (§3.2, §9) ------------------------------------------
+# Pinned release and identifiers
 
 
-def test_load_alleles_reads_the_pinned_release(mini):
+def test_load_alleles_reads_the_pinned_release():
+    mini = Path(__file__).parent / "fixtures/mini"
     alleles = load_alleles(mini / "resources" / "ipd_imgt_hla" / "3.66.0" / "Allelelist.txt")
     assert "A*02:01" in alleles
     assert "A*02:999" not in alleles
@@ -203,16 +200,3 @@ def test_entity_id_is_a_function_of_the_canonical_triplet_only():
     assert a == entity_id("CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01")
     assert a != entity_id("CASSIRSSYEQYF", "GILGFVFTL", "")
     assert a != entity_id("CASSIRSSYEQYF", "NLVPMVATV", "HLA-A*02:01")
-
-
-def test_evidence_id_separates_assets_and_identical_rows():
-    row = ("CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01", "1")
-    assert evidence_id("a", row, 0) != evidence_id("b", row, 0)
-    assert evidence_id("a", row, 0) != evidence_id("a", row, 1)
-    assert evidence_id("a", row, 0) == evidence_id("a", row, 0)
-
-
-def test_evidence_and_entity_ids_differ_for_the_same_record():
-    """§3.2: evidence, canonical entity and sample identifiers need not be the same."""
-    row = ("CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01", "1")
-    assert evidence_id("a", row, 0) != entity_id("CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01")

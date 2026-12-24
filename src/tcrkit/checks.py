@@ -23,7 +23,7 @@ def _forbidden_pairs(left: set[str], right: set[str], k: int) -> list[tuple[str,
     Distance 0 is the identity of a sequence with itself and is taken by set intersection;
     the rest is a direct, blocked all-pairs comparison with an early-exit cutoff. Every pair
     the constraint covers is compared: no index narrows the candidates, no cluster
-    representative stands in for its members and nothing is sampled (§5.2 [H], §7.1).
+    representative stands in for its members and nothing is sampled.
     """
     found = [(s, s) for s in sorted(left & right)]
     radius = k - 1

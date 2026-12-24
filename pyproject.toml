@@ -5,14 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tcrkit"
 version = "0.1.0"
-description = "Auditable TCR-HLA-Epitope benchmark dataset curation toolkit"
+description = "Build training and test CSVs for TCR-pMHC binding prediction"
 readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.11"
 dependencies = [
     "pandas",
-    "pyarrow",
-    "pydantic>=2",
-    "PyYAML",
+    "numpy",
     "rapidfuzz",
     "scipy",
 ]
@@ -33,5 +32,4 @@ markers = [
     "unit: module-level unit tests",
     "oracle: optimised implementation vs exhaustive oracle",
     "stage: per-stage input/output contract tests",
-    "acceptance: spec section 11 acceptance scenarios (merge gate)",
 ]

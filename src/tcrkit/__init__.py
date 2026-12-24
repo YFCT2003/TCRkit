@@ -1,1 +1,1 @@
-"""TCRkit: auditable TCR-HLA-Epitope benchmark dataset curation toolkit."""
+"""Build training and test CSVs for TCR-pMHC binding prediction."""

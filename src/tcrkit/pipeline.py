@@ -9,9 +9,8 @@ from tempfile import TemporaryDirectory
 from tcrkit import defaults
 from tcrkit.checks import check_csvs
 from tcrkit.cleaning import clean_user
-from tcrkit.io import InputError
 from tcrkit.negatives import sample_csv_negatives
-from tcrkit.readers import read_inputs
+from tcrkit.readers import InputError, read_inputs
 from tcrkit.reference import build_reference
 from tcrkit.split import Infeasible, plan_csv_split
 
@@ -32,7 +31,7 @@ def explain_infeasible(exc: Infeasible) -> str:
     if "N6" in causes:
         epitope = causes["N6"]["epitopes_without_a_legal_donor"][0]["epitope"]
         return f"no eligible negative donor for {epitope}. Provide more unrelated user receptors."
-    if "N4" in causes or "N5" in causes:
+    if "N4" in causes:
         return ("too few independent receptor groups to satisfy both test sets. "
                 "Provide more unexposed receptors and epitopes.")
     message = "No legal split found within the search limit. A valid split may still exist."

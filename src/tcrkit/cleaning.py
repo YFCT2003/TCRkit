@@ -86,8 +86,7 @@ def add_relations(ev: pd.DataFrame, negative: pd.Series, binders: Binders | None
     ) | (ev["_pair"].isin(conflicting_pairs) & ev["_pair"].notna())
     del ev["_pair"]
 
-    # Multi-target is keyed on canonical epitope identity: the same epitope under different
-    # HLA is not a second target (§4.7).
+    # Different HLA restrictions for the same peptide still count as one target.
     if binders is None:
         pairs = ev.loc[ev["reliable_positive"] & ev["cdr3_canon"].ne("")
                        & ev["epitope_canon"].ne("")]
@@ -101,14 +100,12 @@ def add_relations(ev: pd.DataFrame, negative: pd.Series, binders: Binders | None
 
 
 def _reasons(row, donor: bool, cdr3_range, epitope_lengths, strict: bool) -> tuple[str, ...]:
-    """Why this Evidence Record is not eligible, in spec order; empty means eligible."""
+    """Return all applicable exclusion reasons, or an empty tuple if eligible."""
     out = []
     if not row.reliable_positive:
         out.append("label_not_reliable_positive")
     if row.species_declared_non_human:
-        # §4.2 [L]: the canonical junction convention is defined for human TRB and must not
-        # be carried over to another species, so a record that declares one is out of the
-        # strict task. It stays a reliable positive and keeps its PKB relation.
+        # Keep positive evidence for exclusions even if the species is off task.
         out.append("species_not_human")
     if row.cdr3_reason:
         out.append(row.cdr3_reason)
@@ -118,8 +115,8 @@ def _reasons(row, donor: bool, cdr3_range, epitope_lengths, strict: bool) -> tup
         out.append("evidence_conflict_isolated")
 
     if donor:
-        # AS donors need no target epitope length, MHC range or complete HLA restriction;
-        # a known multi-target CDR3beta is excluded under both policies (§4.6, §4.7).
+        # Donors may have off-task peptides or incomplete HLA, but must
+        # have only one known peptide across all sources.
         if row.multi_target:
             out.append("multi_target_donor_excluded")
         return tuple(out)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import re
 import sys
 from collections import Counter
@@ -14,7 +15,6 @@ import pandas as pd
 
 from tcrkit import identity
 from tcrkit.cleaning import normalize
-from tcrkit.io import InputError, sha256_file
 
 # The release and digest are pinned together in resources/ipd_imgt_hla/3.66.0.source.json.
 RELEASE = "3.66.0"
@@ -24,8 +24,14 @@ SHA256 = "1913c5f748e6d649017996686e135dc6ffedc53215d4da7efad8f9165f3d2f35"
 ALLELE_FILE = Path("ipd_imgt_hla") / RELEASE / "Allelelist.txt"
 
 
+class InputError(Exception):
+    """An input CSV or the pinned HLA resource cannot be used."""
+
+
 def _verified_alleles(path: Path) -> frozenset[str]:
-    if sha256_file(path) != SHA256:
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != SHA256:
         raise ValueError("SHA-256 mismatch")
     return identity.load_alleles(path)
 
@@ -89,14 +95,25 @@ def _mapping(header: list[str], reference: bool) -> dict[str, int]:
     for field, aliases in ALIASES.items():
         indices = [i for i, key in enumerate(keys) if key in aliases]
         if len(indices) > 1:
-            raise ValueError(f"multiple columns for {NAMES.get(field, field)}")
+            names = [header[i] for i in indices]
+            hint = ("Keep the intended column and rename the others, "
+                    f"for example to extra_{field}")
+            if field == "hla" and "mhc" in keys and "hla" in keys:
+                hint = ("If HLA contains allele names and MHC contains sequences, "
+                        "rename MHC to MHC_sequence")
+            raise ValueError(
+                f"multiple columns for {NAMES.get(field, field)}: {names!r}. {hint}"
+            )
         if indices:
             mapping[field] = indices[0]
     if "cdr3" in keys and ("chain" in mapping or "cdr3b" not in mapping):
         if "chain" not in mapping:
-            raise ValueError("CDR3 requires a chain column identifying TRB rows")
+            raise ValueError("CDR3 requires a chain column identifying TRB rows. "
+                             "Rename to CDR3beta only if the source confirms beta chains")
         if "cdr3b" in mapping or keys.count("cdr3") != 1:
-            raise ValueError("multiple candidate CDR3beta columns including CDR3")
+            raise ValueError("multiple candidate CDR3beta columns including CDR3. "
+                             "Keep the confirmed beta column and rename the other "
+                             "column to e.g. extra_cdr3b")
         mapping["cdr3b"] = keys.index("cdr3")
     for field in ("cdr3b", "epitope", "hla", "label"):
         if field not in mapping and (not reference or field in {"cdr3b", "epitope"}):
@@ -166,7 +183,8 @@ def _summarize(path: Path, ev: pd.DataFrame) -> None:
     counts = Counter(reason for col in ("cdr3_reason", "epitope_reason")
                      for reason in ev[col] if reason)
     print(f"{path}: CDR3beta kept={len(ev) - padded - invalid} padded={padded} "
-          f"invalid={invalid}", *(f"{k}={v}" for k, v in counts.items()))
+          f"invalid={invalid} padded_fraction={padded / len(ev):.4%}",
+          *(f"{k}={v}" for k, v in counts.items()))
 
 
 def read_inputs(user: Path, references: list[Path]) -> tuple[pd.DataFrame, list[pd.DataFrame]]:

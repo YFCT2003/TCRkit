@@ -5,11 +5,9 @@ dependencies:
   - hypothesis
   - pandas
   - pip
-  - pyarrow
-  - pydantic>=2
+  - numpy
   - pytest
   - python=3.12
-  - pyyaml
   - rapidfuzz
   - scipy
   - pip:

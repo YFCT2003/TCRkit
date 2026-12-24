@@ -9,7 +9,7 @@ import pytest
 from tcrkit import readers
 from tcrkit.cli import main
 from tcrkit.identity import canon_cdr3, canon_hla
-from tcrkit.io import InputError
+from tcrkit.readers import InputError
 
 ALLELES = b"# version: IPD-IMGT/HLA 3.66.0\nAlleleID,Allele\nHLA:1,A*02:01:01\n"
 
@@ -229,12 +229,14 @@ def test_ignore_only_entirely_blank_rows(inputs):
 
 
 @pytest.mark.parametrize("args,issue", [
-    ([], "requires --ref"),
-    (["--ref", "ref.csv", "--out", "out"], "remove --out"),
-    (["--ref", "ref.csv", "--resources", "local"], "remove --resources"),
+    ([], "--ref"),
+    (["--ref", "ref.csv", "--out", "out"], "--out"),
+    (["--ref", "ref.csv", "--resources", "local"], "--resources"),
 ])
 def test_csv_build_explains_each_invalid_option(capsys, args, issue):
-    assert main(["build", "mine.csv", *args]) == 4
+    with pytest.raises(SystemExit) as exc:
+        main(["build", "mine.csv", *args])
+    assert exc.value.code == 4
     assert issue in capsys.readouterr().err
 
 
@@ -290,3 +292,55 @@ def test_all_plan_examples_and_invalid_sequences_on_both_sides(inputs, capsys):
         for value in frame["cdr3_canon"]:
             assert canon_cdr3(value).canon == value
     assert capsys.readouterr().out.count("kept=5 padded=3 invalid=4") == 2
+
+
+def test_build_only_cli(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--help"])
+    assert e.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "build" in help_text
+    for legacy in ("validate", "sample", "audit"):
+        assert legacy not in help_text.lower()
+    with pytest.raises(SystemExit) as e:
+        main(["build", "--help"])
+    help_text = capsys.readouterr().out
+    assert "--ref" in help_text
+    for legacy in ("--config", "--resources", "--out"):
+        assert legacy not in help_text
+
+
+@pytest.mark.parametrize("header,row,reason", [
+    ("CDR3,MT_pep,HLA_type,Label,HLA_sequence,peplen", "CASS,GIL,A02:01,1,AAA,3", "chain"),
+    ("CDR3b,epitope,HLA,MHC,binder", "CASS,GIL,A*02:01,AAA,0", "multiple"),
+])
+def test_ambiguous_reference_headers_need_clarification(inputs, header, row, reason):
+    _, ref = inputs
+    ref.write_text(f"{header}\n{row}\n", encoding="utf-8")
+    with pytest.raises(InputError, match=reason):
+        readers.read_csv(ref, reference=True)
+
+
+def test_padding_fraction_is_per_file(inputs, capsys):
+    user, ref = inputs
+    ref.write_text("cdr3b,epitope,binder\nASSL,GIL,1\n*,GIL,0\n", encoding="utf-8")
+    readers.read_inputs(user, [ref])
+    log = capsys.readouterr().out
+    assert "padded_fraction=50.0000%" in log and "padded_fraction=0.0000%" in log
+
+
+@pytest.mark.parametrize("header,example", [
+    ("CDR3b,epitope,HLA,MHC,binder", "MHC_sequence"),
+    ("CDR3b,epitope,peptide", "extra_epitope"),
+    ("cdr3b,CDR3beta,epitope", "extra_cdr3b"),
+    ("CDR3,chain,cdr3b,epitope", "extra_cdr3b"),
+    ("cdr3b,epitope,Label,binder", "extra_label"),
+])
+def test_ambiguous_cli_reports_file_header_and_rename_example(inputs, capsys, header, example):
+    user, ref = inputs
+    ref.write_text(header + "\n", encoding="utf-8")
+    assert main(["build", str(user), "--ref", str(ref)]) == 4
+    message = capsys.readouterr().err
+    assert str(ref) in message and repr(header.split(",")) in message
+    assert example in message
+    assert not (ref.parent / "output").exists()

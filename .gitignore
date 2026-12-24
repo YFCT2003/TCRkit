@@ -6,10 +6,11 @@ build/
 dist/
 .pytest_cache/
 
-# 运行产物（Run Bundle 不入库；由 manifest.json 的 sha256 保证可追溯）
+# Local results and input files
+/output/
+/.tcrkit-*/
 runs/
-
-# 大体积输入数据（46 MB，本地只读；不入库）
+.hypothesis/
 example_data/*/*.csv
 
 # PISTE 输入数据清单（本地使用）
@@ -26,6 +27,7 @@ resources/ipd_imgt_hla/*/
 Thumbs.db
 
 # 本地开发文档
+/AGENTS.md
 /docs/
 /CONTEXT.md
 
@@ -35,3 +37,6 @@ Thumbs.db
 # Claude Code 本地开发记录和设置
 /CLAUDE.md
 /.claude/settings.local.json
+
+# Local reference paper
+/Lu 等 - 2026 - Assessment of computational methods in predicting TCR–epitope binding recognition.pdf

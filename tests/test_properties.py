@@ -1,135 +1,62 @@
-"""Property-based invariants over random small corpora (spec §11 [E]).
+"""Randomized checks on complete CSV builds and the distance relation."""
+import csv
+from collections import Counter
+from itertools import combinations
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-§11 suggests property tests for the invariants that must hold of *every* legal run, not only
-of the hand-written fixtures: global uniqueness, isolation, the distance relation the Atomic
-Groups rest on, lineage closure and the 1:1 bijection. Each test below states one invariant
-and lets Hypothesis choose the corpus; a corpus the pipeline finds infeasible is no
-counterexample, so those runs assert the verdict carries its evidence and stop there
-(§5.4.1, §7.2).
-
-Nothing here asserts a running time or a corpus size: §12 L13 makes no such promise, and
-these corpora are deliberately tiny.
-"""
-import pandas as pd
-import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from conftest import ACCEPTANCE_DONORS, acceptance_run, row
+from tcrkit.cli import main
 from tcrkit.distance import distance, neighbor_pairs
 from tcrkit.split import SPLITS
 
-pytestmark = pytest.mark.stage
 
-# Receptors far enough apart to be Atomic Groups of their own, and task-length epitopes; the
-# corpus a property draws is built from these so that most draws admit a legal split.
-RECEPTORS = ["CASS" + letter * 8 + "F" for letter in "WMTYRVFNSC"]
-EPITOPES = ["GILGFVFTL", "NLVPMVATV", "LLWNGPMAV", "KLGGALQAK"]
-ANTIGENS = {"GILGFVFTL": "Influenza", "NLVPMVATV": "HHV", "LLWNGPMAV": "HHV",
-            "KLGGALQAK": "Cancer"}
+@settings(max_examples=12, deadline=None)
+@given(letters=st.lists(st.sampled_from(list("WMTYRVFNSC")), min_size=4, max_size=8,
+                        unique=True), n=st.integers(2, 3))
+def test_random_csv_builds(letters, n):
+    from contextlib import chdir
 
-# One run of the whole pipeline per example, so the budget stays small on purpose.
-PIPELINE = settings(max_examples=12, deadline=None,
-                    suppress_health_check=[HealthCheck.function_scoped_fixture])
-
-
-@st.composite
-def corpora(draw):
-    """A random small User Corpus: a few epitopes, a few receptors each, and the donors."""
-    epitopes = draw(st.lists(st.sampled_from(EPITOPES), min_size=2, max_size=3, unique=True))
-    receptors = draw(st.lists(st.sampled_from(RECEPTORS), min_size=4, max_size=8, unique=True))
-    rows = [row(receptor, epitopes[i % len(epitopes)],
-                antigen=ANTIGENS[epitopes[i % len(epitopes)]])
-            for i, receptor in enumerate(receptors)]
-    return [*rows, *ACCEPTANCE_DONORS]
-
-
-def products(bundle):
-    """The frozen Stage 2 / Stage 3 products and the exported sidecar of a certified run."""
-    return (pd.read_parquet(bundle.path / "stage2" / "positive_split_plan.parquet"),
-            pd.read_parquet(bundle.path / "stage3" / "negative_assignments.parquet"),
-            pd.read_parquet(bundle.path / "datasets" / "metadata.parquet"))
-
-
-def certified(mini, corpus):
-    """Run the pipeline; return the bundle, or None when the corpus is infeasible."""
-    bundle = acceptance_run(mini, corpus=corpus)
-    if bundle.status == "infeasible":
-        # not a counterexample: an infeasible corpus must say so with its evidence (§5.4.1)
-        certificate = bundle.path / "reports" / "certificate.json"
-        assert certificate.is_file() and not (bundle.path / "datasets").exists()
-        return None
-    assert bundle.status.startswith("certified"), bundle.message
-    return bundle
-
-
-@PIPELINE
-@given(corpus=corpora())
-def test_every_generated_negative_triplet_is_unique(mini, corpus):
-    """§6.4 L4 [H]: no generated negative triplet occurs twice across the three splits, and
-    no exported example identity occurs twice."""
-    bundle = certified(mini, corpus)
-    if bundle is None:
-        return
-    _, negatives, sidecar = products(bundle)
-    triplets = list(zip(negatives["epitope_canon"], negatives["hla_canon"],
-                        negatives["cdr3_canon"]))
-    assert len(triplets) == len(set(triplets))
-    assert sidecar["example_id"].is_unique
-
-
-@PIPELINE
-@given(corpus=corpora())
-def test_no_receptor_is_closer_than_the_threshold_across_two_splits(mini, corpus):
-    """§5.1, §5.2 [H]: every CDR3beta of a split - positives, negatives and allocated donors
-    alike - is at least `min_allowed_distance` from every CDR3beta of another split."""
-    bundle = certified(mini, corpus)
-    if bundle is None:
-        return
-    positives, negatives, _ = products(bundle)
-    donors = pd.read_parquet(bundle.path / "stage2" / "donor_allocation.parquet")
-    by_split = {split: (set(positives.loc[positives["split"] == split, "cdr3_canon"])
-                        | set(negatives.loc[negatives["split"] == split, "cdr3_canon"])
-                        | set(donors.loc[donors["split"] == split, "cdr3_canon"]))
-                for split in SPLITS}
-    k = 2       # the fixture's configured isolation.cdr3.min_allowed_distance
-    for left, right in (("train", "internal_test"), ("train", "external_test"),
-                        ("internal_test", "external_test")):
-        for a in sorted(by_split[left]):
-            for b in sorted(by_split[right]):
-                assert distance(a, b) >= k, (a, b, left, right)
-
-
-@PIPELINE
-@given(corpus=corpora())
-def test_every_negative_closes_its_lineage_and_the_splits_are_one_to_one(mini, corpus):
-    """§6.4 L6, §6.6 [H]: one negative per positive, as a bijection onto the frozen split,
-    and every negative traces to a donor's own evidence, a tier and a phase."""
-    bundle = certified(mini, corpus)
-    if bundle is None:
-        return
-    positives, negatives, _ = products(bundle)
-    evidence = pd.read_parquet(bundle.path / "stage1" / "evidence.parquet")
-    cdr3_of = dict(zip(evidence["evidence_id"], evidence["cdr3_canon"]))
-
-    for split in SPLITS:
-        targets = positives.loc[positives["split"] == split, "entity_id"]
-        used = negatives.loc[negatives["split"] == split, "target_id"]
-        assert sorted(targets) == sorted(used)          # same multiset: a bijection
-    for n in negatives.itertuples(index=False):
-        assert n.tier in (1, 2, 3, 4) and n.phase in (1, 2)
-        assert len(n.donor_evidence_ids) > 0
-        assert all(cdr3_of[e] == n.cdr3_canon for e in n.donor_evidence_ids)
-
-
-# --- the relation the Atomic Groups rest on (§5.2, §5.3) ---------------------------------
+    with TemporaryDirectory() as work, chdir(work), patch(
+            "tcrkit.readers.load_pinned_alleles", return_value=frozenset({"A*02:01"})):
+        peptides = ["GILGFVFTL", "NLVPMVATV", "LLWNGPMAV"]
+        targets = {("CASS" + aa * 8 + "F", peptides[i % n]) for i, aa in enumerate(letters)}
+        donors = {("CASS" + aa * 8 + "F", "NLVPMVATVK") for aa in "QKHGILEDPA"}
+        Path("user.csv").write_text("cdr3b,peptide,mhc,label\n" + "".join(
+            f"{c},{e},A*02:01,1\n" for c, e in sorted(targets | donors)), encoding="utf-8")
+        Path("ref.csv").write_text("cdr3b,peptide,label\nCASSWWKKYYTTF,KLGGALQAK,0\n",
+                                   encoding="utf-8")
+        assert main(["build", "user.csv", "--ref", "ref.csv"]) == 0
+        seen, receptors, positives = set(), [], set()
+        for split in SPLITS:
+            with Path(f"output/{split}.csv").open(encoding="utf-8") as stream:
+                rows = list(csv.DictReader(stream))
+            assert rows
+            counts = {"0": Counter(), "1": Counter()}
+            receptors.append({row["CDR3beta"] for row in rows})
+            for row in rows:
+                c, e, h, y = (row[k] for k in ("CDR3beta", "Epitope", "HLA", "Label"))
+                assert (c, e, h) not in seen
+                seen.add((c, e, h))
+                counts[y][e, h] += 1
+                if y == "1":
+                    positives.add((c, e))
+                else:
+                    assert (c, e) not in targets | donors
+            assert counts["1"] == counts["0"]
+        assert positives == targets
+        for a, b in combinations(receptors, 2):
+            assert all(distance(x, y) >= 2 for x in a for y in b)
 
 
 @settings(max_examples=200, deadline=None)
 @given(seqs=st.lists(st.text(alphabet="ACDG", min_size=1, max_size=8), max_size=25),
        k=st.integers(min_value=1, max_value=4))
 def test_the_neighbour_relation_is_symmetric_and_exactly_the_distance_bound(seqs, k):
-    """§5.2 [H]: a pair is a neighbour exactly when its Levenshtein distance is below `k`,
+    """A pair is a neighbour exactly when its Levenshtein distance is below `k`,
     the relation is symmetric, and no sequence is its own neighbour."""
     pairs = neighbor_pairs(seqs, k)
     unique = sorted(set(seqs))

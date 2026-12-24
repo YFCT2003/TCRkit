@@ -1,19 +1,8 @@
-"""Sequence distance and neighbour-pair enumeration (spec §5.2), shared by isolation,
-Atomic Groups, near-sequence exposure and the audit.
+"""Levenshtein distances for receptor grouping and reference exclusion.
 
-The distance is plain Levenshtein: insertion, deletion and substitution each cost 1. It is
-symmetric and not normalised by length, so a threshold means the same for a 10-mer and a
-20-mer. There is deliberately no normalised distance, sequence identity, substitution
-matrix, positional weighting or shared-k-mer measure (§1.2, §5.2).
-
-`min_allowed_distance = k` forbids distances 0..k-1, so `k = 1` is exact-only (§5.2). The
-input is a set of sequences: exact overlap is the identity of a sequence with itself, which
-`distance` always reports as 0 whatever k is, and which callers comparing two collections
-find by set intersection; the pair enumerators only return pairs of distinct sequences.
-
-`neighbor_pairs` is the indexed enumeration and `neighbor_pairs_bruteforce` is its all-pairs
-oracle; they must return the same set (§5.2, §10). Neither samples nor clusters. This
-module makes no claim about running time, memory or manageable data size (§12 L13).
+One insertion, deletion or substitution costs one edit regardless of length.
+Pairs at distance less than k are forbidden. Neighbour enumeration compares
+distinct sequences, while cross_pairs also counts exact matches.
 """
 from __future__ import annotations
 
@@ -66,12 +55,22 @@ def cross_pairs(a: set[str], b: set[str], k: int) -> set[tuple[str, str]]:
     collections has to take distance 0 by set intersection; this does both at once, which is
     what every isolation check between two sets of sequences needs.
     """
-    found = {(s, s) for s in a & b}
-    for x, y in neighbor_pairs(a | b, k):
-        if x in a and y in b:
-            found.add((x, y))
-        if y in a and x in b:
-            found.add((y, x))
+    if k == 1:
+        return {(s, s) for s in a & b}
+    # Index only the smaller side. Reference-only pairs cannot block a user
+    # candidate and can far outnumber the relevant cross-file pairs.
+    if len(a) > len(b):
+        return {(y, x) for x, y in cross_pairs(b, a, k)}
+    radius = k - 1
+    index = defaultdict(list)
+    for seq in a:
+        for key in _deletion_variants(seq, radius):
+            index[key].append(seq)
+    found = set()
+    for seq in b:
+        candidates = {c for key in _deletion_variants(seq, radius) for c in index.get(key, ())}
+        found.update((c, seq) for c in candidates
+                     if Levenshtein.distance(c, seq, score_cutoff=radius) <= radius)
     return found
 
 

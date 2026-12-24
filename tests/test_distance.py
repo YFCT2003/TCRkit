@@ -1,4 +1,4 @@
-"""Levenshtein distance and neighbour-pair enumeration (spec §5.2, §9, §11 "Distance")."""
+"""Levenshtein distance and neighbour enumeration."""
 import random
 
 import pytest
@@ -15,7 +15,7 @@ def _pairs(*pairs):
     return {tuple(sorted(p)) for p in pairs}
 
 
-# --- distance (§5.2) -------------------------------------------------------------------
+# distance
 
 
 @pytest.mark.parametrize("a, b, d", [
@@ -28,7 +28,7 @@ def _pairs(*pairs):
     ("A", "", 1),
 ])
 def test_distance_is_standard_levenshtein(a, b, d):
-    """§5.2: insertion, deletion and substitution each cost 1; identity costs 0."""
+    """Insertion, deletion and substitution each cost 1; identity costs 0."""
     assert distance(a, b) == d
 
 
@@ -41,13 +41,13 @@ def test_distance_is_symmetric():
 
 
 def test_distance_is_not_normalised_by_length():
-    """§5.2: one substitution costs 1 in a 10-mer and in a 20-mer alike."""
+    """One substitution costs 1 in a 10-mer and in a 20-mer alike."""
     assert len(L10) == 10 and len(L20) == 20
     assert distance(L10, L10[:-2] + "W" + L10[-1]) == 1
     assert distance(L20, L20[:-2] + "W" + L20[-1]) == 1
 
 
-# --- boundary semantics (§5.2) ---------------------------------------------------------
+# boundary semantics
 
 D0 = "GILGFVFTL"
 D1 = "GILGFVFTV"  # distance 1 from D0
@@ -57,13 +57,13 @@ D3 = "GILGFVAAV"  # distance 3 from D0, 2 from D1, 1 from D2
 
 @pytest.mark.parametrize("find", FINDERS)
 def test_k1_is_exact_only(find):
-    """§5.2: `k = 1` forbids distance 0 only, so distinct sequences are never neighbours."""
+    """`k = 1` forbids distance 0 only, so distinct sequences are never neighbours."""
     assert find([D0, D1, D2, D3], 1) == set()
 
 
 @pytest.mark.parametrize("find", FINDERS)
 def test_k2_forbids_distance_one_only(find):
-    """§5.2's own example: at k = 2, GILGFVFTL and GILGFVFTV (distance 1) are neighbours."""
+    """At k = 2, GILGFVFTL and GILGFVFTV are neighbours."""
     assert find([D0, D1, D2, D3], 2) == _pairs((D0, D1), (D1, D2), (D2, D3))
 
 
@@ -74,13 +74,13 @@ def test_k3_forbids_distance_zero_to_two(find):
 
 @pytest.mark.parametrize("find", FINDERS)
 def test_length_difference_is_an_edit_like_any_other(find):
-    """§5.2: an indel between sequences of different length counts 1, nothing more."""
+    """An indel between sequences of different length counts 1, nothing more."""
     assert find(["CASSF", "CASSLF", "CASSLGF"], 2) == {("CASSF", "CASSLF"), ("CASSLF", "CASSLGF")}
 
 
 @pytest.mark.parametrize("find", FINDERS)
 def test_l10_and_l20_are_equally_strict(find):
-    """§5.2 regression against the removed identity threshold: at the same k, a 10-mer and
+    """The threshold counts edits regardless of sequence length. A 10-mer and
     a 20-mer are neighbours of their one-substitution variant alike, and neither is a
     neighbour of its two-substitution variant (identity 0.9 vs 0.95 would differ)."""
     for s in (L10, L20):
@@ -91,7 +91,7 @@ def test_l10_and_l20_are_equally_strict(find):
         assert find([s, two], 3) == _pairs((s, two))
 
 
-# --- the public contract: every pair below k, complete (§5.2) ---------------------------
+# the public contract: every pair below k, complete
 
 
 @pytest.mark.parametrize("find", FINDERS)
@@ -123,7 +123,7 @@ def test_empty_and_single_inputs(find):
     assert find([D0], 2) == set()
 
 
-# --- order independence (§9) -----------------------------------------------------------
+# order independence
 
 
 def test_result_does_not_depend_on_input_order():
