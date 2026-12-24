@@ -278,14 +278,26 @@ def test_an_infeasible_run_keeps_its_products_and_is_marked_uncertified(mini):
     assert certificate["infeasibility"]["code"] == "split_proven_infeasible"
 
 
+def test_original_history_rules_out_all_external_epitopes(mini):
+    result = run(mini / "config.yaml", mini.parent / "runs", mini / "resources")
+    failure = read(result.path / "reports" / "certificate.json")["infeasibility"]
+    assert failure["code"] == "split_proven_infeasible"
+    n1 = next(c for c in failure["evidence"]["falsified_conditions"] if c["id"] == "N1")
+    assert n1["evidence"]["candidate_epitopes"] == []
+    assert not (result.path / "datasets").exists()
+
+
+def exhausted_run(mini):
+    # Leave External a candidate but no spare donors for the three singleton splits.
+    write_corpus(mini, CORPUS, donors=False)
+    write_reference(mini, train=[NEUTRAL_REFERENCE])
+    return run(mini / "config.yaml", mini.parent / "runs", mini / "resources")
+
+
 def test_an_exhausted_search_shows_its_guarantee_level_and_avoids_proof_wording(mini):
     """§5.4.1 [H] / §7.2 [H]: `split_search_exhausted` is displayed as not proven, with the
-    component diagnostics §5.3 requires, and never as "no legal split exists".
-
-    The bundled fixture's own corpus is deliberately one the greedy construction cannot
-    split, while no necessary condition of §5.4.1 is falsified.
-    """
-    result = run(mini / "config.yaml", mini.parent / "runs", mini / "resources")
+    component diagnostics §5.3 requires, and never as "no legal split exists"."""
+    result = exhausted_run(mini)
     infeasibility = read(result.path / "reports" / "certificate.json")["infeasibility"]
     assert (result.status, result.exit_code) == ("infeasible", 2)
     assert infeasibility["code"] == "split_search_exhausted"
@@ -446,7 +458,7 @@ def test_the_certificate_gives_the_measured_counts_its_limitations_need(bundle):
 def test_an_infeasible_report_carries_the_code_and_guarantee_level_too(mini):
     """The ticket: the guarantee level of an exhausted search is shown in the certificate
     **and** in the report, so neither has to be read beside the other (§5.4.1, §7.2)."""
-    result = run(mini / "config.yaml", mini.parent / "runs", mini / "resources")
+    result = exhausted_run(mini)
     feasibility = read(result.path / "reports" / "report.json")["feasibility"]
     assert feasibility["infeasibility"]["code"] == "split_search_exhausted"
     assert feasibility["infeasibility"]["guarantee_level"] == "not proven"

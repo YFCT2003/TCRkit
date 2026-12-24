@@ -95,6 +95,8 @@ def test_split_ratios(mini):
     """§11 Split 比例 (Rev 1.5): changing only `target_ratios` does not change any
     feasibility conclusion. The same corpus is split legally under every ratio, an oversized
     indivisible unit is never forced in to reach one, and what was achieved is disclosed."""
+    # The stock reference covers all three peptides and would rule out External.
+    write_reference(mini, train=[NEUTRAL_REFERENCE])
     write_corpus(mini, [
         row("CASSLAPGATNEKLFF", "GILGFVFTL"), row("CASSWWWWWWWWF", "GILGFVFTL"),
         row("CASSPDRGEQYF", "GILGFVFTL"), row("CASSYYYYYYYYF", "NLVPMVATV"),
@@ -160,6 +162,7 @@ def test_feasibility_stage2_global(mini):
 def test_a_feasible_run_reports_all_six_necessary_conditions(mini):
     """§5.4.1 [H], §8.2: the six conditions are reported whether or not any is falsified, so
     a reader of a passing run can see what was checked."""
+    write_reference(mini, train=[NEUTRAL_REFERENCE])
     write_corpus(mini, [row("CASSLAPGATNEKLFF", "GILGFVFTL"),
                         row("CASSWWWWWWWWF", "GILGFVFTL"),
                         row("CASSYYYYYYYYF", "NLVPMVATV")])

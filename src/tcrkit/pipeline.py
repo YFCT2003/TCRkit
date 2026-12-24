@@ -1,0 +1,102 @@
+"""Build and check the three CSVs before publishing the directory."""
+from __future__ import annotations
+
+import csv
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from tcrkit import defaults
+from tcrkit.checks import check_csvs
+from tcrkit.cleaning import clean_user
+from tcrkit.io import InputError
+from tcrkit.negatives import sample_csv_negatives
+from tcrkit.readers import read_inputs
+from tcrkit.reference import build_reference
+from tcrkit.split import Infeasible, plan_csv_split
+
+
+def explain_infeasible(exc: Infeasible) -> str:
+    """Distinguish proven constraints from a bounded search that found no solution."""
+    if exc.code == "no_positives":
+        return exc.evidence["summary"]
+    causes = {c["id"]: c["evidence"] for c in exc.evidence.get("falsified_conditions", [])}
+    if "N1" in causes:
+        return ("no eligible external_test epitope remains after reference and receptor "
+                "group exclusion. Provide additional unexposed user data.")
+    if "N2" in causes:
+        return ("internal_test needs a train epitope with a separate unexposed "
+                "receptor group. Provide more independent user receptors.")
+    if "N3" in causes:
+        return f"need at least {causes['N3']['required']} eligible positives across three splits."
+    if "N6" in causes:
+        epitope = causes["N6"]["epitopes_without_a_legal_donor"][0]["epitope"]
+        return f"no eligible negative donor for {epitope}. Provide more unrelated user receptors."
+    if "N4" in causes or "N5" in causes:
+        return ("too few independent receptor groups to satisfy both test sets. "
+                "Provide more unexposed receptors and epitopes.")
+    message = "No legal split found within the search limit. A valid split may still exist."
+    closest = exc.evidence.get("closest_attempt") or {}
+    for problem in closest.get("violated_constraints", []):
+        if "legal_donors" in problem:
+            return (f"{message} Closest attempt: "
+                    f"{problem['split']} {problem['epitope']} {problem['hla']} needs "
+                    f"{problem['k']} negative donors, found {problem['legal_donors']}.")
+    return message
+
+
+def _paired_rows(positives, replacements):
+    for row in positives.itertuples(index=False):
+        yield row.epitope_canon, row.hla_canon, row.cdr3_canon, 1
+        yield row.epitope_canon, row.hla_canon, replacements[row.entity_id], 0
+
+
+def _write_csv(path, rows):
+    with path.open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(("Epitope", "HLA", "CDR3beta", "Label"))
+        writer.writerows(rows)
+
+
+def build_csv(data: Path, refs: list[Path]) -> None:
+    output = Path("output")
+    if output.exists() or output.is_symlink():
+        raise InputError("output already exists. Move it aside or build in a new directory.")
+    user, references = read_inputs(data, refs)
+    print("CDR3beta uses the leading C heuristic. Trimmed sequences starting with C "
+          "may miss padding and complete non-C sequences may receive extra C/F.")
+    index = build_reference(user, references)
+    cleaned = clean_user(user, index.binders)
+    rejected = cleaned.loc[cleaned["reliable_positive"], "final_positive_rejections"]
+    reasons = Counter(reason for row in rejected for reason in row)
+    positives = cleaned["final_positive_eligible"].sum()
+    low, high = defaults.CDR3_LENGTH_RANGE
+    input_negatives = int(user["source_label"].eq("0").sum())
+    print(f"{data}: human MHC-I, {defaults.EPITOPE_LENGTH}-mer, CDR3beta length {low}-{high}, "
+          f"positives={positives}, input_negatives_excluded={input_negatives}, "
+          f"references={len(references)}",
+          *(f"{key}={n}" for key, n in reasons.items()))
+    if not positives:
+        raise Infeasible("no_positives", {"summary": "no eligible positives. Check the filter "
+                         "counts above and provide Label=1 rows with valid HLA-A/B/C alleles."})
+
+    plan = plan_csv_split(cleaned, index)
+    replacements = sample_csv_negatives(plan, index.binders, user, references)
+
+    # A same-filesystem directory rename publishes all three files in one step.
+    with TemporaryDirectory(dir=output.parent, prefix=".tcrkit-") as work:
+        staged = Path(work) / "output"
+        staged.mkdir()
+        for split in defaults.SPLITS:
+            rows = plan.positives.loc[plan.positives["split"] == split]
+            _write_csv(staged / f"{split}.csv", _paired_rows(rows, replacements))
+        counts = check_csvs(staged, cleaned, references, plan.donors)
+        staged.rename(output)
+
+    print("Independent checks passed for supplied comparable data. "
+          "Label=0 denotes generated presumed negatives.")
+    for split, count in counts.items():
+        print(f"{split}: positives={count} negatives={count}")
+        if split != "train" and count < defaults.WARN_BELOW_TEST_POSITIVES:
+            print(f"Warning: {split} has fewer than {defaults.WARN_BELOW_TEST_POSITIVES} "
+                  "positives. Evaluation may be unstable.")

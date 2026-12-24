@@ -24,16 +24,13 @@ Structure of the problem:
   are linked as well. The closure of both relations is a *placement unit*: wholly External,
   or wholly not. Units are what the search chooses between.
 - The reference history binds the two test splits asymmetrically (Rev 1.5, §5.1). On the
-  receptor axis both are strict: a CDR3beta the verified reference developed on - donor-only
+  receptor axis both are strict: a CDR3beta seen in reference training - donor-only
   ones included - may appear in neither Internal nor External, and because its Atomic Group
   is indivisible the whole group is confined to Training. On the peptide axis only External
   is strict: Internal's epitopes may have been seen by reference models, which is what keeps
   Internal's epitope diversity, and that single-axis guarantee is declared as §12 L18.
-- `target_ratios` is a [P] preference and never an implicit minimum (§5.3 Rev 1.5): the
-  construction skips a unit whose placement would leave another split unable to meet a hard
-  minimum, and stops filling a split once its minimums are met and nothing left would bring
-  it closer to its share. Changing only the ratios can therefore change which legal split is
-  committed, never whether one is found.
+- Target ratios guide the first construction. A donor shortage can trigger another
+  construction with different sizes. Neither strategy enumerates all legal splits.
 
 Determinism (§9): every traversal is in canonical-identity lexicographic order, and the
 `split_seed` sub-seed derived here only permutes the order in which already-eligible units
@@ -51,14 +48,16 @@ import pandas as pd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from tcrkit.config import Config
+from tcrkit import defaults
+from tcrkit.config import Config, MinimumSizes, TargetRatios
+from tcrkit.config import Split as SplitSettings
 from tcrkit.curation import Curation
 from tcrkit.distance import cross_pairs, distance, neighbor_pairs
 from tcrkit.exposure import exposed_candidates
 from tcrkit.identity import atomic_group_id
-from tcrkit.pkb import Pkb
+from tcrkit.reference import Binders, ReferenceIndex
 
-SPLITS = ("train", "internal_test", "external_test")
+SPLITS = defaults.SPLITS
 
 # [E] How many distinct candidate assignments one run may try. Not a configuration key:
 # the §9 schema is closed, and an unknown key must end the run with exit code 4. Raising it
@@ -129,29 +128,43 @@ class Split:
     isolation_report: dict    # §8.2 isolation_report content
 
 
-def plan_split(cfg: Config, cur: Curation) -> Split:
-    """Split the eligible positives and donors, or raise `Infeasible` (§5.1, §5.3, §5.4)."""
-    positives, donors = _candidates(cur)
-    k_cdr3 = cfg.isolation.cdr3.min_allowed_distance
-    k_epitope = cfg.isolation.epitope.min_allowed_distance
+def plan_csv_split(cleaned: pd.DataFrame, reference: ReferenceIndex) -> Split:
+    """Split user positives and donors under the V1 CSV defaults."""
+    positives, donors = _candidates(cleaned, "hla_two_field")
+    k_cdr3, k_epitope = defaults.MIN_CDR3_DISTANCE, defaults.MIN_EPITOPE_DISTANCE
+    blocked = reference.blocked_candidates(
+        set(positives["cdr3_canon"]) | set(donors["cdr3_canon"]),
+        set(positives["epitope_canon"]), k_cdr3, k_epitope,
+    )
+    settings = SplitSettings(
+        target_ratios=TargetRatios(**defaults.TARGET_RATIOS),
+        minimum_sizes=MinimumSizes(min_positives_per_split=defaults.MIN_POSITIVES_PER_SPLIT),
+    )
+    return _plan(positives, donors, reference.binders, blocked, settings, defaults.SEED,
+                 k_cdr3, k_epitope)
 
+
+def plan_split(cfg: Config, cur: Curation) -> Split:
+    """Legacy bundles already contain the candidate matches for train and validation."""
+    user = cur.evidence[cur.evidence["role"] == "user_corpus"]
+    positives, donors = _candidates(user, "hla_canon")
+    blocked = {
+        "cdr3": exposed_candidates(cur.exposure, "near_cdr3"),
+        "epitope": exposed_candidates(cur.exposure, "near_epitope"),
+    }
+    return _plan(positives, donors, cur.pkb.binders, blocked, cfg.split, cfg.random.split_seed,
+                 cfg.isolation.cdr3.min_allowed_distance, cfg.isolation.epitope.min_allowed_distance)
+
+
+def _plan(positives: pd.DataFrame, donors: pd.DataFrame, binders: Binders,
+          blocked: dict[str, set], settings: SplitSettings, seed: int,
+          k_cdr3: int, k_epitope: int) -> Split:
     group_of = _atomic_groups(set(positives["cdr3_canon"]) | set(donors["cdr3_canon"]), k_cdr3)
     positives["atomic_group_id"] = positives["cdr3_canon"].map(group_of)
     donors["atomic_group_id"] = donors["cdr3_canon"].map(group_of)
 
-    # The reference history is a fixed external constraint: it is never moved to make a
-    # legal split possible (§5.3). The strict Reference-Unseen guarantee rests on
-    # `verified_complete` Development Exposure alone, so that is the Reference Universe the
-    # hard exclusion is read from; other sources are reported, not enforced (§4.8, §5.1).
-    verified = cur.exposure_report["verified_complete_models"]
-    blocked = {
-        "cdr3": exposed_candidates(cur.exposure, "near_cdr3", models=verified),
-        "epitope": exposed_candidates(cur.exposure, "near_epitope", models=verified),
-    }
-
-    # A receptor the verified reference developed on confines its whole Atomic Group to
-    # Training, because the group is indivisible and neither test split may hold it
-    # (Rev 1.5, §5.1). Donor-only receptors are in `group_of` too, so they are covered here.
+    # Any reference hit confines the entire connected component to train, even
+    # when the only matching member is eligible solely as a negative donor.
     exposed_groups = {group_of[seq] for seq in blocked["cdr3"] if seq in group_of}
 
     by_epitope = _by_epitope(positives)
@@ -165,8 +178,8 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
         group_positives=group_positives,
         total_positives=sum(group_positives.values()),
     )
-    minimums = cfg.split.minimum_sizes
-    conditions = _necessary_conditions(positives, donors, cur.pkb, minimums, structure)
+    minimums = settings.minimum_sizes
+    conditions = _necessary_conditions(positives, donors, binders, minimums, structure)
     # §5.3 [H] (Rev 1.5): both verdicts below carry the same component diagnostics; only
     # their guarantee level differs (§5.4.1).
     falsified = [c for c in conditions if c["falsified"]]
@@ -180,7 +193,7 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
             **_diagnostics(positives, donors, group_of, structure),
         })
 
-    assignment, search = _search(cfg, positives, donors, cur.pkb, blocked, structure,
+    assignment, search = _search(settings, seed, positives, donors, binders, blocked, structure,
                                  k_cdr3, k_epitope)
     if assignment is None:
         raise Infeasible(SEARCH_EXHAUSTED, {
@@ -196,7 +209,7 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
     feasibility = {
         "status": "feasible",
         "necessary_conditions": conditions,
-        "negative_sampling_precheck": _precheck(positives, donors, cur.pkb),
+        "negative_sampling_precheck": _precheck(positives, donors, binders),
         "search": search,
         "guarantee": "a legal split was found and validated; §5.4.1 makes no claim of "
                      "optimality and none is made here",
@@ -207,7 +220,7 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
         groups=pd.DataFrame({"cdr3_canon": sorted(group_of), "atomic_group_id":
                              [group_of[c] for c in sorted(group_of)]}),
         feasibility=feasibility,
-        isolation_report=_isolation_report(positives, donors, group_of, cfg.split.target_ratios,
+        isolation_report=_isolation_report(positives, donors, group_of, settings.target_ratios,
                                            k_cdr3, k_epitope),
     )
 
@@ -215,7 +228,7 @@ def plan_split(cfg: Config, cur: Curation) -> Split:
 # --- candidates and Atomic Groups (§5.3) ------------------------------------------------
 
 
-def _candidates(cur: Curation) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _candidates(ev: pd.DataFrame, hla: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The eligible positive samples and donor receptors, in canonical order.
 
     A candidate positive sample is one canonical triplet, however many Evidence Records back
@@ -227,10 +240,10 @@ def _candidates(cur: Curation) -> tuple[pd.DataFrame, pd.DataFrame]:
     external constraint and a source of PKB relations (§4.5), and neither its positives nor
     its receptors are written into the datasets this run builds.
     """
-    ev = cur.evidence[cur.evidence["role"] == "user_corpus"]
     positives = (
         ev.loc[ev["final_positive_eligible"],
-               ["entity_id", "cdr3_canon", "epitope_canon", "hla_canon"]]
+               ["entity_id", "cdr3_canon", "epitope_canon", hla]]
+        .rename(columns={hla: "hla_canon"})
         .drop_duplicates("entity_id")
         .sort_values(["cdr3_canon", "epitope_canon", "hla_canon", "entity_id"], kind="stable")
         .reset_index(drop=True)
@@ -331,7 +344,7 @@ def _internal_epitopes(by_epitope: dict[str, dict[str, int]],
 # --- necessary conditions N1-N6 (§5.4.1) ------------------------------------------------
 
 
-def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb, minimums,
+def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame, binders: Binders, minimums,
                           structure: _Structure) -> list[dict]:
     """N1-N6 of §5.4.1, each decided on its own and each carrying locatable evidence.
 
@@ -395,7 +408,7 @@ def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pk
     conditions.append(_n4(positives, structure, min_positives, min_epitopes,
                           external_epitopes))
     conditions.append(_n5(positives, structure, min_positives, min_epitopes))
-    conditions.append(_n6(positives, all_donors, pkb))
+    conditions.append(_n6(positives, all_donors, binders))
     return conditions
 
 
@@ -598,15 +611,14 @@ def _n5(positives: pd.DataFrame, structure: _Structure, min_positives: int,
     )
 
 
-def _n6(positives: pd.DataFrame, all_donors: set[str], pkb: Pkb) -> dict:
+def _n6(positives: pd.DataFrame, all_donors: set[str], binders: Binders) -> dict:
     """N6: an epitope with no legal donor at all, in any split (§5.4.2, §6.4 L3)."""
     empty = []
     for epitope in sorted(set(positives["epitope_canon"])):
-        legal = all_donors - pkb.binders_of(epitope)
-        if not legal:
+        if all_donors <= binders[epitope]:
             empty.append({"epitope": epitope,
                           "eligible_donors": len(all_donors),
-                          "known_binders_excluded": len(all_donors & pkb.binders_of(epitope))})
+                          "known_binders_excluded": len(all_donors)})
     return _condition(
         "N6", "an epitope whose legal donor set (`AllEligibleDonors \\ Binders(E)`) is "
               "empty: its positives can get no negative under any split",
@@ -619,28 +631,29 @@ def _n6(positives: pd.DataFrame, all_donors: set[str], pkb: Pkb) -> dict:
 # --- the search (§5.4.1) -----------------------------------------------------------------
 
 
-def _search(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb,
-            blocked: dict[str, set], structure: _Structure,
+def _search(settings: SplitSettings, split_seed: int, positives: pd.DataFrame,
+            donors: pd.DataFrame, binders: Binders, blocked: dict[str, set], structure: _Structure,
             k_cdr3: int, k_epitope: int) -> tuple[dict[str, str] | None, dict]:
     """Deterministic greedy construction with a bounded number of restarts (§5.4.1, §9).
 
     Every attempt passes the same validation gate, so a restart can only change which legal
-    split is committed - never whether a constraint holds. Attempt 0 is the canonical order;
-    later attempts permute the order eligible units are offered in, by a `split_seed`
-    sub-seed, which is a [P] tie-break. Identical assignments are not retried.
+    split is committed - never whether a constraint holds. Alternate ratio-guided
+    attempts with retries informed by observed donor shortages.
     """
-    seed = _subseed(cfg.random.split_seed)
+    seed = _subseed(split_seed)
     seen: set[tuple] = set()
     tried = 0
     best = None
+    retry = {}
     for attempt in range(MAX_SPLIT_ATTEMPTS):
-        assignment = _greedy(cfg, positives, donors, pkb, structure, seed, attempt)
+        assignment = _greedy(settings, positives, donors, binders, structure, seed, attempt,
+                             retry if attempt % 2 else {})
         signature = tuple(sorted(assignment.items()))
         if signature in seen:
             continue
         seen.add(signature)
         tried += 1
-        violations = _violations(cfg, positives, donors, assignment, pkb,
+        violations = _violations(settings, positives, donors, assignment, binders,
                                  blocked, k_cdr3, k_epitope)
         if not violations:
             return assignment, {
@@ -648,6 +661,7 @@ def _search(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb
                 "scope": _scope(structure.units),
                 "stop_reason": "a legal split was found and validated",
             }
+        retry = _retry_sizes(violations, assignment, structure)
         shortfall = sum(v.get("shortfall", 0) for v in violations)
         score = (len(violations), shortfall, tried)
         if best is None or score < best[0]:
@@ -666,17 +680,34 @@ def _search(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb
     }
 
 
+def _retry_sizes(violations: list[dict], assignment: dict[str, str],
+                 structure: _Structure) -> dict[str, int]:
+    """Suggest new sizes without changing the minimums used by the validation gate."""
+    # A donor can serve several pMHCs but only once per pMHC. Use the largest
+    # shortage as a hint. New positives may themselves bring additional demand.
+    sizes = {}
+    for v in violations:
+        if "legal_donors" in v:
+            split = v["split"]
+            sizes[split] = max(sizes.get(split, 0), v["shortfall"])
+    for group, count in structure.group_positives.items():
+        split = assignment[group]
+        if split in sizes:
+            sizes[split] += count
+    return sizes
+
+
 def _scope(units: dict[str, dict]) -> dict:
     """What the search was allowed to vary, so a reader can tell how wide it was (§5.4.1)."""
     return {
-        "strategy": "deterministic greedy over placement units, with seeded restarts that "
-                    "reorder eligible units only",
+        "strategy": "deterministic greedy with seeded restarts and donor shortage retries",
         "max_attempts": MAX_SPLIT_ATTEMPTS,
         "placement_units": len(units),
         "units_eligible_for_external": sum(1 for u in units.values()
                                            if u["external_eligible"]),
         "varied": ["which units are offered to External first",
-                   "which groups are offered to Internal first"],
+                   "which groups are offered to Internal first",
+                   "preferred split sizes after donor shortages"],
         "never_varied": ["isolation thresholds", "Atomic Group membership",
                          "eligibility decisions", "the reference history",
                          "the §5.4.2 precheck"],
@@ -684,8 +715,7 @@ def _scope(units: dict[str, dict]) -> dict:
         # construction may skip and stop rather than be forced past a hard constraint.
         "guards": ["a unit whose placement would leave Training or Internal unable to meet a "
                    "hard minimum is skipped, not taken",
-                   "filling stops once a split's hard minimums are met and nothing left "
-                   "would bring it closer to its `target_ratios` share"],
+                   "all candidates must satisfy the same within-split donor checks"],
     }
 
 
@@ -696,8 +726,7 @@ def _subseed(split_seed: int) -> str:
 
 def _rank(keys: list[str], seed: str, attempt: int) -> dict[str, int]:
     """Key -> its position: canonical order on attempt 0, a seeded permutation of it
-    afterwards ([P] only). This is the tie-break the restarts vary, and the only thing they
-    vary: eligibility and every guard below are identical in every attempt (§9)."""
+    afterwards ([P] only). Eligibility and every guard are identical on retries (§9)."""
     if attempt == 0:
         order = sorted(keys)
     else:
@@ -711,12 +740,9 @@ def _choose(options: dict[str, tuple[int, set[str]]], count: int, epitopes: set[
             rank: dict[str, int], contested: set[str] = frozenset()) -> str | None:
     """The next candidate this split should take, or None when it should stop filling.
 
-    Hard minimums first (§5.3 priority 2): while either is unmet, the best remaining option
-    is taken whatever the ratio says - a [P] target may never stop a split below a hard
-    minimum. Once both are met, the choice is whichever option brings the split closest to
-    its `target_ratios` share, and filling stops as soon as nothing left would bring it
-    closer. That stop is what keeps an oversized indivisible unit from being forced in just
-    to reach a ratio (§5.3 [H] Rev 1.5).
+    Fill to the minimums first, then stop when adding a unit cannot improve the
+    target size. On a donor retry, min_positives here can include an additional
+    search preference. The feasibility checks still use the original minimums.
 
     `contested` names the options the *other* test split could also use. They lose exact
     ties only - never a comparison the ratio target decides - which is the [P] preference of
@@ -728,11 +754,7 @@ def _choose(options: dict[str, tuple[int, set[str]]], count: int, epitopes: set[
 
     def key(item: tuple[str, tuple[int, set[str]]]) -> tuple:
         name, (size, found) = item
-        # How much of the hard minimums this option would still leave open. It comes first,
-        # so while a minimum is unmet the choice closes the gap rather than chasing the
-        # ratio - which matters whenever the target share is below the minimum, where the
-        # ratio distance alone would pick the smallest option and crawl there one unit at a
-        # time, narrowing what `_rest_is_viable` still allows on the way (§5.3).
+        # Close the remaining gap before using the ratio to break ties.
         shortfall = (max(0, min_positives - count - size)
                      + max(0, min_epitopes - len(epitopes | found)))
         return (shortfall, abs(count + size - wanted), name in contested, rank[name])
@@ -744,8 +766,8 @@ def _choose(options: dict[str, tuple[int, set[str]]], count: int, epitopes: set[
     return name
 
 
-def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb,
-            structure: _Structure, seed: str, attempt: int) -> dict[str, str]:
+def _greedy(settings: SplitSettings, positives: pd.DataFrame, donors: pd.DataFrame, binders: Binders,
+            structure: _Structure, seed: str, attempt: int, retry: dict[str, int]) -> dict[str, str]:
     """One candidate assignment: Atomic Group id -> split.
 
     External is filled first because its candidate eligibility is the strictest, so its
@@ -755,10 +777,10 @@ def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb
     Minimum sizes come before the ratio target, which is a preference and never a ceiling
     (§5.3, §5.4.1).
     """
-    minimums = cfg.split.minimum_sizes
+    minimums = settings.minimum_sizes
     min_positives = minimums.min_positives_per_split
     min_epitopes = minimums.min_distinct_epitopes_per_split or 0
-    ratios = cfg.split.target_ratios
+    ratios = settings.target_ratios
     total = len(positives)
     share = ratios.train + ratios.internal_test + ratios.external_test
 
@@ -772,22 +794,25 @@ def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb
     contested = {u for u, d in eligible.items()
                  if d["epitopes"] & structure.internal_epitopes}
     rank = _rank(list(eligible), seed, attempt)
+    # A shortage in train calls for reserving more positives there, while
+    # still aiming for the original test shares wherever there is room.
+    reserve = retry.get("train", min_positives)
     wanted = total * ratios.external_test / share
+    fill = retry.get("external_test", min_positives)
     chosen: set[str] = set()                     # the units going to External
     taken: set[str] = set()                      # and the Atomic Groups they hold
     count, epitopes = 0, set()
     while True:
-        # A unit whose placement would leave Training and Internal unable to meet a hard
-        # minimum is skipped: no legal split holds it in External, so skipping it discards
-        # no candidate - and the search is never stopped by a [P] target (§5.3 Rev 1.5).
+        # Keep enough groups for train and for an internal set anchored in train.
         options = {
             unit: (data["positives"], data["epitopes"])
             for unit, data in eligible.items()
             if unit not in chosen
+            and total - count - data["positives"] >= reserve + min_positives
             and _rest_is_viable(structure, taken | data["groups"],
                                 min_positives, min_epitopes)
         }
-        pick = _choose(options, count, epitopes, wanted, min_positives, min_epitopes, rank,
+        pick = _choose(options, count, epitopes, wanted, fill, min_epitopes, rank,
                        contested)
         if pick is None:
             break
@@ -810,6 +835,7 @@ def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb
     remaining = dict(in_train.groupby("epitope_canon")["atomic_group_id"].nunique())
     rank = _rank(list(sizes), seed, attempt)
     wanted = total * ratios.internal_test / share
+    fill = retry.get("internal_test", min_positives)
     moved, count, epitopes = set(), 0, set()
     while True:
         options = {}
@@ -818,10 +844,10 @@ def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb
                 continue  # a reference-exposed receptor stays in Training (Rev 1.5, §5.1)
             if any(remaining.get(e, 0) <= 1 for e in epitopes_of[group]):
                 continue  # moving it would leave its epitope unseen in Training
-            if len(in_train) - count - size < min_positives:
-                continue  # and Training keeps its own hard minimum (§5.3 priority 2)
+            if len(in_train) - count - size < reserve:
+                continue
             options[group] = (size, epitopes_of[group])
-        pick = _choose(options, count, epitopes, wanted, min_positives, min_epitopes, rank)
+        pick = _choose(options, count, epitopes, wanted, fill, min_epitopes, rank)
         if pick is None:
             break
         assignment[pick] = "internal_test"
@@ -831,7 +857,7 @@ def _greedy(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb
         for epitope in epitopes_of[pick]:
             remaining[epitope] -= 1
 
-    _allocate_donors(positives, donors, assignment, exposed_groups, pkb, seed, attempt)
+    _allocate_donors(positives, donors, assignment, exposed_groups, binders, seed, attempt)
     return assignment
 
 
@@ -866,7 +892,7 @@ def _rest_is_viable(structure: _Structure, external_groups: set[str],
 
 
 def _allocate_donors(positives: pd.DataFrame, donors: pd.DataFrame, assignment: dict[str, str],
-                     exposed_groups: set[str], pkb: Pkb, seed: str, attempt: int) -> None:
+                     exposed_groups: set[str], binders: Binders, seed: str, attempt: int) -> None:
     """Place the donor-only Atomic Groups where the §5.4.2 count still falls short.
 
     A donor sharing a group with a positive is already placed: the group is indivisible
@@ -875,14 +901,14 @@ def _allocate_donors(positives: pd.DataFrame, donors: pd.DataFrame, assignment: 
     where it does (§5.1). Each donor ends up in exactly one split (§5.3).
 
     A donor-only group belongs to no placement unit (units are built from positives), so its
-    own exposure decides it here: a receptor the verified reference developed on belongs to
+    own exposure decides it here: a receptor seen in reference training belongs to
     Training and nowhere else, Internal included (Rev 1.5, §5.1 [H]).
     """
     members_of = {group: set(members) for group, members
                   in donors.groupby("atomic_group_id")["cdr3_canon"]}
     free = sorted(set(donors["atomic_group_id"]) - set(assignment))
-    binds = _binder_epitopes(pkb)
-    gap = {split: _donor_gap(positives, donors, assignment, pkb, split, binds)
+    binds = _binder_epitopes(binders)
+    gap = {split: _donor_gap(positives, donors, assignment, binders, split, binds)
            for split in SPLITS}
     for group in sorted(free, key=_rank(free, seed, attempt).get):
         members = members_of[group]
@@ -937,23 +963,23 @@ class _DonorGap:
 
 
 def _donor_gap(positives: pd.DataFrame, donors: pd.DataFrame, assignment: dict[str, str],
-               pkb: Pkb, split: str, binds: dict[str, set[str]]) -> _DonorGap:
+               binders: Binders, split: str, binds: dict[str, set[str]]) -> _DonorGap:
     """This split's §5.4.2 gap as it stands under the current assignment."""
     pool = set(donors.loc[donors["atomic_group_id"].map(assignment).eq(split), "cdr3_canon"])
     rows = positives[positives["atomic_group_id"].map(assignment).eq(split)]
     demand = [(epitope, int(k)) for (epitope, _hla), k
               in rows.groupby(["epitope_canon", "hla_canon"]).size().items()]
     return _DonorGap(demand=demand, pool=pool, binds=binds,
-                     overlap={epitope: len(pool & pkb.binders_of(epitope))
+                     overlap={epitope: len(pool & binders[epitope])
                               for epitope, _k in demand})
 
 
-def _binder_epitopes(pkb: Pkb) -> dict[str, set[str]]:
+def _binder_epitopes(binders: Binders) -> dict[str, set[str]]:
     """CDR3beta -> the epitopes it is a known binder of: `Binders(E)` read the other way,
     which is how a candidate donor's exclusions are found without scanning every epitope."""
     found: defaultdict[str, set[str]] = defaultdict(set)
-    for epitope, binders in pkb.binders.items():
-        for cdr3 in binders:
+    for epitope, receptors in binders.items():
+        for cdr3 in receptors:
             found[cdr3].add(epitope)
     return found
 
@@ -961,8 +987,8 @@ def _binder_epitopes(pkb: Pkb) -> dict[str, set[str]]:
 # --- validation of a candidate split (§5.1, §5.4.2) ---------------------------------------
 
 
-def _violations(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
-                assignment: dict[str, str], pkb: Pkb, blocked: dict[str, set],
+def _violations(settings: SplitSettings, positives: pd.DataFrame, donors: pd.DataFrame,
+                assignment: dict[str, str], binders: Binders, blocked: dict[str, set],
                 k_cdr3: int, k_epitope: int) -> list[dict]:
     """Every §5.1 / §5.3 / §5.4.2 constraint this candidate breaks, with locatable evidence.
 
@@ -1040,7 +1066,7 @@ def _violations(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
                     "epitope": exposed_epitopes})
 
     # §5.3 priority 2 / §5.4.1: the configured minimum sizes are a hard lower bound.
-    minimums = cfg.split.minimum_sizes
+    minimums = settings.minimum_sizes
     for split in SPLITS:
         missing = minimums.min_positives_per_split - len(by_split[split])
         if missing > 0:
@@ -1056,14 +1082,14 @@ def _violations(cfg: Config, positives: pd.DataFrame, donors: pd.DataFrame,
                             "shortfall": int(short)})
 
     # §5.4.2: the closed-form negative-sampling criterion, recomputed before committing.
-    for row in _precheck(pos, don, pkb)["per_pmhc"]:
+    for row in _precheck(pos, don, binders)["per_pmhc"]:
         if not row["satisfied"]:
             out.append({"constraint": "negative_sampling_feasibility_5_4_2", **row,
                         "shortfall": row["k"] - row["legal_donors"]})
     return out
 
 
-def _precheck(positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb) -> dict:
+def _precheck(positives: pd.DataFrame, donors: pd.DataFrame, binders: Binders) -> dict:
     """The §5.4.2 criterion `|D_S \\ Binders(E_p)| >= k_{S,p}`, per split and pMHC.
 
     Exact and sufficient for a *given* split and donor allocation - it says nothing about
@@ -1074,7 +1100,7 @@ def _precheck(positives: pd.DataFrame, donors: pd.DataFrame, pkb: Pkb) -> dict:
         pool = set(donors.loc[donors["split"] == split, "cdr3_canon"])
         in_split = positives[positives["split"] == split]
         for (epitope, hla), group in in_split.groupby(["epitope_canon", "hla_canon"]):
-            legal = pool - pkb.binders_of(epitope)
+            legal = pool - binders[epitope]
             rows.append({"split": split, "epitope": epitope, "hla": hla,
                          "k": int(len(group)), "donor_pool": len(pool),
                          "legal_donors": len(legal), "satisfied": len(legal) >= len(group)})

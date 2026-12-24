@@ -242,9 +242,8 @@ def exposed_candidates(exposure: pd.DataFrame, dimension: str,
 
     The reference-side four-state summary cannot be inverted into candidate-side isolation
     on its own, so each row keeps the canonical candidate keys it matched; this reads them
-    back. `roles` defaults to Development Exposure, the only exposure the hard exclusion of
-    §5.1 uses; `models` limits the Reference Universe, which §4.8 requires when the strict
-    Reference-Unseen guarantee may only rest on `verified_complete` sources.
+    back. The split uses all train and validation matches, regardless of coverage.
+    The optional model filter supports per-model queries.
     """
     if dimension not in ALL_DIMENSIONS:
         raise ValueError(f"unknown exposure dimension {dimension!r}; known: {ALL_DIMENSIONS}")

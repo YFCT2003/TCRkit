@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import re
+import sys
 from collections import Counter
 from http.client import HTTPException
 from pathlib import Path
@@ -62,7 +63,7 @@ ALIASES = {
     "cdr3b": {"cdr3beta", "cdr3b", "trbcdr3"},
     "epitope": {"epitope", "peptide", "mtpep"},
     "hla": {"hla", "mhc", "hlatype", "mhcallele"},
-    "label": {"label", "binding"},
+    "label": {"label", "binding", "binder"},
     "chain": {"chain", "tcrchain"},
     "tcr_species": {"species", "tcrspecies"},
 }
@@ -71,6 +72,14 @@ NAMES = {"cdr3b": "CDR3beta", "epitope": "Epitope", "hla": "HLA", "label": "Labe
 
 def _header_key(name: str) -> str:
     return re.sub(r"[\s_.-]+", "", name.casefold()).replace("β", "beta")
+
+
+def _print_header(message: str, stream) -> None:
+    """Escape unsupported header characters only on limited consoles."""
+    try:
+        print(message, file=stream)
+    except UnicodeEncodeError:
+        print(message.encode("ascii", "backslashreplace").decode("ascii"), file=stream)
 
 
 def _mapping(header: list[str], reference: bool) -> dict[str, int]:
@@ -135,9 +144,19 @@ def read_csv(path: Path, *, reference: bool = False) -> pd.DataFrame:
             "to match e.g. CDR3beta,Epitope,HLA,Label (HLA and Label optional for references)."
         ) from exc
 
-    print(f"{path}: " + ", ".join(
+    columns_found = ", ".join(
         f"{NAMES.get(field, field)}={header[index]!r}" for field, index in mapping.items()
-    ))
+    )
+    _print_header(f"{path}: {columns_found}", sys.stdout)
+    if reference and labels.eq("").all():
+        unmapped = [name for i, name in enumerate(header) if i not in mapping.values()]
+        issue = "no recognized Label column" if "label" not in mapping else "all labels are blank"
+        _print_header(
+            f"Warning: {path}: {issue}. Unmapped columns: {unmapped!r}. "
+            "Comparable sequences still constrain test sets. This file contributes no "
+            "known positive pairs. If labels are available, use Label (1 positive, 0 negative).",
+            sys.stderr,
+        )
     return table[list(ALIASES)].add_prefix("source_")
 
 

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 import pandas as pd
 
-from tcrkit import identity
+from tcrkit import defaults, identity
+from tcrkit.reference import Binders
 
 HUMAN = {"human", "homosapiens", "9606"}
 
@@ -67,7 +69,7 @@ def normalize(src: pd.DataFrame, alleles: frozenset[str]) -> pd.DataFrame:
     return ev
 
 
-def add_relations(ev: pd.DataFrame, negative: pd.Series) -> None:
+def add_relations(ev: pd.DataFrame, negative: pd.Series, binders: Binders | None = None) -> None:
     # Isolate conflicting labels on the same triplet. A negative without a
     # confirmed restriction conflicts with every HLA for the same pair.
     pair = list(zip(ev["cdr3_canon"], ev["epitope_canon"]))
@@ -86,12 +88,15 @@ def add_relations(ev: pd.DataFrame, negative: pd.Series) -> None:
 
     # Multi-target is keyed on canonical epitope identity: the same epitope under different
     # HLA is not a second target (§4.7).
-    targets = (
-        ev.loc[ev["reliable_positive"] & (ev["cdr3_canon"] != "") & (ev["epitope_canon"] != "")]
-        .groupby("cdr3_canon")["epitope_canon"]
-        .nunique()
-    )
-    ev["distinct_epitopes"] = ev["cdr3_canon"].map(targets).fillna(0).astype(int)
+    if binders is None:
+        pairs = ev.loc[ev["reliable_positive"] & ev["cdr3_canon"].ne("")
+                       & ev["epitope_canon"].ne("")]
+        targets = pairs.groupby("cdr3_canon")["epitope_canon"].nunique()
+        ev["distinct_epitopes"] = ev["cdr3_canon"].map(targets).fillna(0).astype(int)
+    else:
+        # One set per epitope across the user and all references, before filtering.
+        counts = Counter(c for receptors in binders.values() for c in receptors)
+        ev["distinct_epitopes"] = [counts[c] for c in ev["cdr3_canon"]]
     ev["multi_target"] = ev["distinct_epitopes"] > 1
 
 
@@ -131,7 +136,8 @@ def _reasons(row, donor: bool, cdr3_range, epitope_lengths, strict: bool) -> tup
     return tuple(out)
 
 
-def add_eligibility(ev: pd.DataFrame, cdr3_range=(10, 20), epitope_lengths=(9,),
+def add_eligibility(ev: pd.DataFrame, cdr3_range=defaults.CDR3_LENGTH_RANGE,
+                    epitope_lengths=(defaults.EPITOPE_LENGTH,),
                     strict: bool = True) -> None:
     """Task length and HLA filters apply to targets. Donors retain off-task evidence."""
     for prefix, donor in (("final_positive", False), ("as_donor", True)):
@@ -143,11 +149,18 @@ def add_eligibility(ev: pd.DataFrame, cdr3_range=(10, 20), epitope_lengths=(9,),
         ev[f"{prefix}_eligible"] = [not r for r in reasons]
 
 
-def clean_user(normalized: pd.DataFrame) -> pd.DataFrame:
-    """Keep evidence intact and flag one eligible row per canonical triplet."""
+def clean_user(normalized: pd.DataFrame, binders: Binders | None = None) -> pd.DataFrame:
+    """Use all known targets but isolate label conflicts only within the user data."""
     ev = normalized.copy()
-    add_relations(ev, ev["source_label"] == "0")
+    add_relations(ev, ev["source_label"] == "0", binders)
     add_eligibility(ev)
+    # Only the receptor is copied from a donor into a CSV. Its length must
+    # match the task even when its original epitope or HLA is off task.
+    outside = ev["as_donor_eligible"] & ~ev["cdr3_length"].between(*defaults.CDR3_LENGTH_RANGE)
+    ev.loc[outside, "as_donor_eligible"] = False
+    ev.loc[outside, "as_donor_rejections"] = ev.loc[outside, "as_donor_rejections"].map(
+        lambda _: ("cdr3_length_out_of_task_range",)
+    )
     for prefix in ("final_positive", "as_donor"):
         flag = f"{prefix}_eligible"
         reasons = f"{prefix}_rejections"

@@ -19,7 +19,9 @@ def test_length_filter_uses_canonical_sequence_and_invalid_rows_are_never_donors
     ]))
     assert table["cdr3_length"].tolist() == [9, 10, 20, 21, 0, 0, 0]
     assert table["final_positive_eligible"].tolist() == [False, True, True, False] + [False] * 3
-    assert not table["as_donor_eligible"].iloc[4:].any()
+    assert table["as_donor_eligible"].tolist() == [False, True, True, False] + [False] * 3
+    assert table["as_donor_rejections"].iloc[0] == ("cdr3_length_out_of_task_range",)
+    assert table["reliable_positive"].all()
 
 
 def test_deduplicate_normalized_triplets_and_isolate_conflicts(tmp_path):

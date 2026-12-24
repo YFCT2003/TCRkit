@@ -146,7 +146,7 @@ LIMITATIONS: dict[str, str] = {
            "`verified_complete`\" is an inaccurate statement and is not made here.",
     "L18": "The Internal Test guarantee is single-axis. Internal's CDR3beta satisfies exact "
            "and neighbour isolation against both this run's Training and the Development "
-           "Exposure of every `verified_complete` reference model, but its **epitope may "
+           "Exposure of every supplied model where comparable, but its **epitope may "
            "have been seen** by those models while training or validating - the trade-off "
            "that keeps epitope diversity (§5.1). Cross-model comparison on Internal is "
            "therefore reference-unseen on the **receptor axis only**: for a model that has "
@@ -596,8 +596,8 @@ def _reference_universe(cur, inputs: list[dict]) -> dict:
                 "the strict Reference-Unseen guarantee of this run rests on this source's "
                 "Development Exposure (train + validation)"
                 if verified else
-                "no Reference-Unseen guarantee is claimed for this source; only the exposure "
-                "conclusions observed in this run are reported (§4.8 [H])"
+                "no Reference-Unseen guarantee is claimed for this source. All comparable "
+                "training and validation sequences still participate in exclusion."
             ),
             "observed_exposure": {role: {"records": split["records"],
                                          "unverifiable_records": split["unverifiable_records"],
@@ -649,11 +649,11 @@ def _guarantees(cur, certified: bool) -> list[str]:
         "`input_only` compares declared values without recomputing them (§7.1 [H])."
         if certified else
         "No construction guarantee is made: this run is not certified.",
-        "External Test is a reference-history-independent test set built by this tool. It "
-        "does not come from an independent wet-lab experiment and must not be described as "
-        "an experimental external validation cohort (§1 [H]).",
-        "Internal Test is reference-unseen on the receptor axis only; its epitopes may have "
-        "been seen by reference models (§5.1, §12 L18).",
+        "Reference checks cover only comparable training and validation data supplied "
+        "for this run. External Test requires receptor and epitope isolation. It is a "
+        "computational split, not an independent experimental validation cohort.",
+        "Internal Test requires receptor isolation. Its epitopes may have been seen "
+        "by reference models (§5.1, §12 L18).",
     ]
     if not cur.exposure_report["verified_complete_models"]:
         guarantees.append(

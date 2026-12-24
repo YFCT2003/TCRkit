@@ -33,10 +33,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from rapidfuzz import process
 from rapidfuzz.distance import Levenshtein
 
 from tcrkit import identity
+from tcrkit.checks import _forbidden_pairs, reference_overlaps
 from tcrkit.config import Config, resolved_config
 
 # The audit's own copy of the names and relations it checks: reading them from the modules
@@ -85,8 +85,6 @@ TIER_NAMES = {1: "cross_mhc_class", 2: "cross_mhc_i_allele", 3: "cross_antigen_t
 
 # How many offending items a check lists before it only counts them.
 _CAP = 50
-# Rows of one distance block; only the block is held in memory at a time.
-_BLOCK = 256
 
 # The exported columns this module compares with the frozen products, written out here
 # rather than imported from the export module it judges (§7.1, §8.2).
@@ -213,31 +211,6 @@ def _receptors(sp, neg, split: str) -> set[str]:
 def _epitopes(sp, neg, split: str) -> set[str]:
     return (set(sp.positives.loc[sp.positives["split"] == split, "epitope_canon"])
             | set(neg.rows.loc[neg.rows["split"] == split, "epitope_canon"])) - {""}
-
-
-def _forbidden_pairs(left: set[str], right: set[str], k: int) -> list[tuple[str, str]]:
-    """Every pair (x in `left`, y in `right`) at Levenshtein distance < k.
-
-    Distance 0 is the identity of a sequence with itself and is taken by set intersection;
-    the rest is a direct, blocked all-pairs comparison with an early-exit cutoff. Every pair
-    the constraint covers is compared: no index narrows the candidates, no cluster
-    representative stands in for its members and nothing is sampled (§5.2 [H], §7.1).
-    """
-    found = [(s, s) for s in sorted(left & right)]
-    radius = k - 1
-    if radius < 1 or not left or not right:
-        return found
-    rows, columns = sorted(left), sorted(right)
-    dtype = np.uint8 if radius < 255 else np.uint32
-    for start in range(0, len(rows), _BLOCK):
-        block = rows[start:start + _BLOCK]
-        matrix = process.cdist(block, columns, scorer=Levenshtein.distance,
-                               score_cutoff=radius, dtype=dtype, workers=-1)
-        for i, j in zip(*np.nonzero(matrix <= radius)):
-            x, y = block[i], columns[j]
-            if x != y:
-                found.append((x, y))
-    return sorted(found)
 
 
 def artefact_identity(run_dir: Path) -> CheckResult:
@@ -866,8 +839,8 @@ def _reference_exposure(cfg: Config, cur, sp, neg, inputs: list[dict]) -> CheckR
 
     Three things are recomputed and compared: the four-state conclusion of every reference
     record on every dimension, the coverage status of every model, and the candidate side of
-    the hard exclusion. On the receptor axis both test splits are strict - a CDR3beta the
-    `verified_complete` Development Exposure holds may appear in neither, donor-only
+    the hard exclusion. On the receptor axis both test splits are strict - a CDR3beta in
+    any comparable development record may appear in neither, donor-only
     receptors included - while Internal's **epitope** exposure is allowed by §5.1 and is
     reported per model here, never counted as a violation (§12 L18).
     """
@@ -938,17 +911,13 @@ def _reference_exposure(cfg: Config, cur, sp, neg, inputs: list[dict]) -> CheckR
     overclaimed = sorted(set(claimed) - set(verified))
 
     # The candidate side of the hard exclusion, recomputed from the records themselves.
-    dev = reference[reference["split"].isin(DEV_ROLES) & reference["namespace"].isin(verified)]
+    dev = reference[reference["split"].isin(DEV_ROLES)]
     dev_cdr3 = set(dev["cdr3_canon"]) - {""}
     dev_epitope = set(dev["epitope_canon"]) - {""}
-    exposed_receptors, exposed_epitopes = [], []
-    for split in TEST_SPLITS:
-        for a, b in _forbidden_pairs(_receptors(sp, neg, split), dev_cdr3, k["cdr3"]):
-            exposed_receptors.append({"split": split, "cdr3": a, "reference_cdr3": b,
-                                      "distance": int(Levenshtein.distance(a, b))})
-    for a, b in _forbidden_pairs(_epitopes(sp, neg, "external_test"), dev_epitope, k["epitope"]):
-        exposed_epitopes.append({"split": "external_test", "epitope": a, "reference_epitope": b,
-                                 "distance": int(Levenshtein.distance(a, b))})
+    exposed_receptors, exposed_epitopes = reference_overlaps(
+        {split: _receptors(sp, neg, split) for split in TEST_SPLITS},
+        _epitopes(sp, neg, "external_test"), [dev], k_cdr3=k["cdr3"], k_epitope=k["epitope"],
+    )
     internal_exposed = sorted(a for a, _ in _forbidden_pairs(
         _epitopes(sp, neg, "internal_test"), dev_epitope, k["epitope"]))
 
@@ -957,9 +926,8 @@ def _reference_exposure(cfg: Config, cur, sp, neg, inputs: list[dict]) -> CheckR
         "the four-state conclusion of every reference record on every dimension was "
         "recomputed and agrees, no unverifiable or possible exposure is recorded as "
         "no_exposure_found, every historical split identity survives, the coverage status "
-        "degrades where §4.8 requires it, and neither test split holds a receptor the "
-        "`verified_complete` Development Exposure saw, while Internal's epitope exposure is "
-        "allowed by §5.1 and reported per model rather than treated as a violation",
+        "degrades where §4.8 requires it, and all comparable development records constrain "
+        "both test splits on receptors and External on epitopes",
         {"four_state_conclusions_that_disagree": wrong_state,
          "unverifiable_or_possible_recorded_as_no_exposure_found": read_as_unexposed,
          "reference_records_missing_from_the_exposure_table": missing_rows,
@@ -1324,9 +1292,8 @@ def _warnings(cur, inputs: list[dict]) -> list[dict]:
                 "coverage_status": m["coverage_status"],
                 "reason": m["degradation_reason"] or
                           f"the source declares {m['declared_coverage_status']}",
-                "consequence": "no Reference-Unseen guarantee is claimed for this source; "
-                               "its observed exposure conclusions are reported instead "
-                               "(§4.8 [H])",
+                "consequence": "Comparable development sequences still constrain both test "
+                               "splits. Unobserved history cannot be checked.",
             })
     development_records = sum(a["row_count"] for a in inputs
                               if a["role"] == "reference_model" and a["split"] in DEV_ROLES)

@@ -37,9 +37,11 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from tcrkit import defaults
 from tcrkit.config import Config, resolved_config
 from tcrkit.curation import Curation
 from tcrkit.pkb import Pkb
+from tcrkit.reference import Binders
 from tcrkit.split import SPLITS, Infeasible, Split
 
 PROVEN_INFEASIBLE = "negative_sampling_proven_infeasible"
@@ -216,16 +218,17 @@ def donor_contexts(evidence: pd.DataFrame, receptors: set[str],
     2. The direction is safe - it only lowers a tier, never raises one - and the effect is
     visible in the measured tier composition the report discloses (§8.2, §12 L11, L19).
     """
+    columns = ["cdr3_canon", "epitope_canon", "mhc_class", "hla_two_field"]
+    if "evidence_id" in evidence:
+        columns.append("evidence_id")
     rows = evidence.loc[evidence["reliable_positive"] & evidence["cdr3_canon"].isin(receptors),
-                        ["cdr3_canon", "epitope_canon", "mhc_class", "hla_two_field",
-                         "evidence_id"]]
+                        columns]
     classes: dict[str, set[str]] = {c: set() for c in receptors}
     alleles: dict[str, set[str]] = {c: set() for c in receptors}
     antigens: dict[str, set[str]] = {c: set() for c in receptors}
     complete = dict.fromkeys(receptors, True)
     ids: dict[str, list[str]] = {c: [] for c in receptors}
-    for cdr3, epitope, mhc_class, two_field, evidence_id in rows.itertuples(index=False,
-                                                                           name=None):
+    for cdr3, epitope, mhc_class, two_field, *lineage in rows.itertuples(index=False, name=None):
         classes[cdr3].add(mhc_class or UNKNOWN)
         if mhc_class == "I":
             if two_field:
@@ -233,7 +236,7 @@ def donor_contexts(evidence: pd.DataFrame, receptors: set[str],
             else:
                 complete[cdr3] = False
         antigens[cdr3].add(antigen.get(epitope, UNKNOWN))
-        ids[cdr3].append(evidence_id)
+        ids[cdr3].extend(lineage)
     return {
         cdr3: Donor(cdr3=cdr3, class_set=frozenset(classes[cdr3]),
                     allele_set=frozenset(alleles[cdr3]), allele_complete=complete[cdr3],
@@ -316,6 +319,30 @@ def pair_split(targets: Iterable[TargetRow], legal: dict[Pmhc, tuple[Donor, ...]
             used_count[chosen.cdr3] += 1
             used_in_pmhc[p].add(chosen.cdr3)
     return pairings
+
+
+def sample_csv_negatives(plan: Split, binders: Binders, user: pd.DataFrame,
+                         references: list[pd.DataFrame]) -> dict[str, str]:
+    """Map each positive ID to its replacement CDR3beta, keeping the target intact."""
+    # References inform donor properties but only the user's allocated pool can donate.
+    fields = ["reliable_positive", "cdr3_canon", "epitope_canon", "mhc_class", "hla_two_field"]
+    evidence = pd.concat([table[fields] for table in (user, *references)], ignore_index=True)
+    donors = donor_contexts(evidence, set(plan.donors["cdr3_canon"]), {})
+    seed = _subseed(defaults.SEED)
+    replacements = {}
+    for split in SPLITS:
+        pool = sorted(plan.donors.loc[plan.donors["split"] == split, "cdr3_canon"])
+        targets, legal = [], {}
+        positives = plan.positives.loc[plan.positives["split"] == split]
+        for row in positives.itertuples(index=False):
+            p = Pmhc(row.epitope_canon, row.hla_canon, row.hla_canon, UNKNOWN)
+            targets.append(TargetRow(row.entity_id, row.cdr3_canon, p))
+            if p not in legal:
+                excluded = binders[p.epitope]
+                legal[p] = tuple(donors[c] for c in pool if c not in excluded)
+        for match in pair_split(targets, legal, seed):
+            replacements[match.target.entity_id] = match.donor.cdr3
+    return replacements
 
 
 def sample_negatives(cfg: Config, cur: Curation, sp: Split) -> Negatives:

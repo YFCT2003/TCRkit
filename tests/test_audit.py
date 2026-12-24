@@ -286,6 +286,21 @@ def test_an_unverifiable_exposure_recorded_as_unexposed_is_rejected(mini):
     assert found["count"] == 1 and found["listed"][0]["recomputed"] == UNVERIFIABLE
 
 
+def test_partial_training_data_still_rejects_negative_leaks(mini):
+    products = pipeline(mini, train=[ref_row("CASSLGQETQFF", "GILGFVFTL", label=0),
+                                     ref_row("CASS*F", "GLCTLVAML")],
+                        coverage="verified_complete")
+    assert products.cur.exposure_report["verified_complete_models"] == []
+    assert not failures(products.audited())
+    rows = products.neg.rows.copy()
+    rows.loc[rows.split == "internal_test", "cdr3_canon"] = "CASSLGQETQYF"
+    rows.loc[rows.split == "external_test", "epitope_canon"] = "GLCTLVAML"
+    report = _with_negatives(products, rows).audited()
+    found = violations(report, "reference_exposure")
+    assert found["test_split_receptors_seen_in_reference_development"]["count"] == 1
+    assert found["external_epitopes_seen_in_reference_development"]["count"] == 1
+
+
 def test_an_overclaimed_verified_complete_source_is_rejected(mini):
     """§4.8 [H]: a Development Exposure holding an unverifiable record cannot be
     `verified_complete`, and the audit recomputes that from the records."""

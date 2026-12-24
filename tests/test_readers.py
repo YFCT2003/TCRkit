@@ -161,6 +161,39 @@ def test_reference_labels_are_optional_per_row_without_losing_sequences(inputs):
     assert table["hla_two_field"].tolist() == ["", "", ""]
 
 
+@pytest.mark.parametrize("header", ["Label", "binding", "binder", " Bin-der "])
+def test_reference_label_aliases_are_equivalent(inputs, header):
+    user, ref = inputs
+    ref.write_text(f"cdr3b,peptide,{header}\nCAS,GIL,1\nCAT,AAA,0\n", encoding="utf-8")
+    _, (table,) = readers.read_inputs(user, [ref])
+    assert table["source_label"].tolist() == ["1", "0"]
+    assert table["reliable_positive"].tolist() == [True, False]
+
+
+@pytest.mark.parametrize("tail", ["", ",response,study", ",Label"])
+def test_reference_without_usable_labels_warns_and_preserves_sequences(inputs, capsys, tail):
+    user, ref = inputs
+    values = {"": "", ",response,study": ",1,X", ",Label": ","}
+    ref.write_text(f"cdr3b,peptide{tail}\nCAS,GIL{values[tail]}\n", encoding="utf-8")
+    _, (table,) = readers.read_inputs(user, [ref])
+    assert table.loc[0, "cdr3_canon"] == "CAS" and not table.loc[0, "reliable_positive"]
+    log = capsys.readouterr()
+    message = log.out + log.err
+    assert "warning" in message.lower() and str(ref) in message and "Label" in message
+    assert "known positive" in message
+    if "response" in tail:
+        assert "response" in message and "study" in message
+
+
+@pytest.mark.parametrize("header,row", [("Label,binder", "1,0"), ("binder", "maybe")])
+def test_reference_binder_ambiguity_is_an_input_error(inputs, header, row):
+    user, ref = inputs
+    ref.write_text(f"cdr3b,peptide,{header}\nCAS,GIL,{row}\n", encoding="utf-8")
+    with pytest.raises(InputError) as exc:
+        readers.read_inputs(user, [ref])
+    assert all(s in str(exc.value) for s in (str(ref), "binder", "Label", "rename"))
+
+
 def test_hla_examples_on_user_and_two_references(inputs, monkeypatch):
     user, ref = inputs
     other = ref.parent / "second.csv"

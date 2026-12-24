@@ -6,8 +6,8 @@ Stage 2 needs a donor pool that can cover every split under §5.4.2, which the s
 does not supply once only the User Corpus may furnish candidates (§3.1): Training alone would
 need three donors that are not known binders of GILGFVFTL and the corpus holds two. Writing
 a corpus per test keeps each case's point visible and leaves the Stage 1 fixture counts
-alone; the reference history, the pinned resources and the configuration all stay the
-fixture's own.
+alone. The original reference covers all the usual test epitopes, so tests unrelated
+to reference exclusion use a disjoint training record.
 """
 from collections import Counter
 
@@ -16,7 +16,6 @@ import pytest
 from conftest import (
     A2,
     NEUTRAL_REFERENCE,
-    edit_json,
     edit_yaml,
     ref_row,
     row,
@@ -50,6 +49,12 @@ FEASIBLE_CORPUS = [
     row("CASSWWWWWWWWF", "GILGFVFTL"),
     row("CASSYYYYYYYYF", "NLVPMVATV"),
 ]
+
+
+@pytest.fixture(autouse=True)
+def disjoint_training_history(mini):
+    """Tests of reference overlap replace this history with their own cases."""
+    write_reference(mini, train=[ref_row("CASSIRSSYEQYF", "SLYNTVATL", label=0)])
 
 
 def write_corpus(mini, rows, donors=True):
@@ -288,18 +293,21 @@ def test_a_donor_only_receptor_the_reference_developed_on_stays_out_of_both_test
     assert donor["split"].iloc[0] == "train"
 
 
-def test_a_source_that_is_not_verified_complete_does_not_constrain_external(feasible):
-    """§4.8 [H]: the strict Reference-Unseen guarantee covers `verified_complete` sources
-    only; a `declared_complete` one is reported, and Ticket 07 caps the terminal status."""
-    val = validate(feasible / "config.yaml", feasible / "resources")
-    cur = curate(val)
-    assert cur.exposure_report["verified_complete_models"] == []
-    assert plan_split(val.config, cur).positives["split"].nunique() == 3
+@pytest.mark.parametrize("status", ["declared_complete", "partial", "unavailable"])
+def test_incomplete_source_still_excludes_known_overlaps(feasible, status):
+    write_reference(feasible, train=[ref_row("CASSWWWWWWWWF", "GILGFVFTL", label=0)],
+                    coverage=status)
+    placed = planned(feasible).positives.set_index("cdr3_canon")
+    assert placed.loc["CASSWWWWWWWWF", "split"] == "train"
+    write_reference(feasible, train=[ref_row("CASSNNNNNNNNF", "NLVPMVATV", label=0),
+                                     ref_row("CASS*F", "GILGFVFTL")], coverage=status)
+    assert "N1" in falsified(infeasible(feasible))
 
 
 def test_reference_history_is_never_a_candidate_of_this_run(feasible):
     """§3.1 [H]: reference model history is a fixed external constraint and a source of PKB
     relations - it is not mixed into this run's own records just because it was supplied."""
+    write_reference(feasible, train=[ref_row("CASSIRSSYEQYF", "GILGFVFTL")])
     val = validate(feasible / "config.yaml", feasible / "resources")
     cur = curate(val)
     sp = plan_split(val.config, cur)

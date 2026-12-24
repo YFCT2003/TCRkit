@@ -5,15 +5,16 @@ Exit codes: 0 success, 2 infeasible, 3 failed, 4 configuration or input error.
 from __future__ import annotations
 
 import argparse
+import csv
 import sys
-from collections import Counter
 from pathlib import Path
 
-from tcrkit.cleaning import clean_user
+from tcrkit.checks import CheckError
 from tcrkit.config import ConfigError
 from tcrkit.io import InputError
-from tcrkit.readers import read_inputs
+from tcrkit.pipeline import build_csv, explain_infeasible
 from tcrkit.run import audit_run, run, validate
+from tcrkit.split import Infeasible
 
 EXIT_CONFIG_ERROR = 4
 
@@ -66,25 +67,21 @@ def _build(args) -> int:
               "automatically.", file=sys.stderr)
         return EXIT_CONFIG_ERROR
     try:
-        user, references = read_inputs(args.data, args.ref)
+        build_csv(args.data, args.ref)
     except InputError as exc:
         print(f"tcrkit build: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
-    print("CDR3beta uses the leading C heuristic. Trimmed sequences starting with C "
-          "may miss padding and complete non-C sequences may receive extra C/F.")
-    cleaned = clean_user(user)
-    rejected = cleaned.loc[cleaned["reliable_positive"], "final_positive_rejections"]
-    counts = Counter(reason for row in rejected for reason in row)
-    positives = cleaned["final_positive_eligible"].sum()
-    print(f"{args.data}: human MHC-I, 9-mer, CDR3beta length 10-20, "
-          f"positives={positives}, references={len(references)}",
-          *(f"{key}={n}" for key, n in counts.items()))
-    if not positives:
-        print(f"{args.data}: no eligible positives. Check the filter counts above and "
-              "provide matching Label=1 rows with valid HLA-A/B/C alleles.", file=sys.stderr)
+    except Infeasible as exc:
+        print(f"tcrkit build: {args.data}: {explain_infeasible(exc)}", file=sys.stderr)
         return 2
-    print("CSV input processed. Splitting and export are not implemented yet.", file=sys.stderr)
-    return 3
+    except KeyError as exc:
+        print(f"tcrkit build: {args.data}: missing required build index entry {exc}. "
+              "Output not published. Report this internal error.", file=sys.stderr)
+        return 3
+    except (CheckError, OSError, csv.Error, UnicodeError, RuntimeError) as exc:
+        print(f"tcrkit build: {args.data}: output not published: {exc}", file=sys.stderr)
+        return 3
+    return 0
 
 
 def _sample(args) -> int:
