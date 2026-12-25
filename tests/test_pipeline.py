@@ -101,6 +101,15 @@ def test_ratios_isolation_two_field_targets_and_repeatability(build_args, capsys
     assert all(p.read_bytes() == data for p, data in originals.items())
 
 
+@pytest.mark.parametrize("peptide,code", [("NLVPMVATA", 2), ("NLVPMVAAA", 0)])
+def test_external_epitope_distance_to_second_reference(build_args, peptide, code):
+    # The only possible external peptide is NLVPMVATV. Negative rows also count.
+    with Path("b.csv").open("a", encoding="utf-8") as stream:
+        stream.write(f"CASSTTQQTTQQF,{peptide},0\n")
+    assert main(build_args) == code
+    assert Path("output").exists() == (code == 0)
+
+
 def test_no_local_donors_explains_search_limit(build_args, capsys):
     path = Path("mine.csv")
     path.write_text("\n".join(line for line in path.read_text().splitlines()

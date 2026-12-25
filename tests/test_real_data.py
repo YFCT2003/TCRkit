@@ -143,11 +143,11 @@ def test_real_build(tmp_path, refs, sources):
         assert pos and pos == neg
         print(split, pos.total(), "positives,", len(epitopes[split]), "epitopes")
     assert epitopes["internal_test"] <= epitopes["train"]
-    assert epitopes["external_test"].isdisjoint(epitopes["train"])
+    assert_isolated(epitopes["external_test"], epitopes["train"])
     for left, right in combinations(SPLITS, 2):
         assert_isolated(receptors[left], receptors[right])
     for path in refs:
         ref_c, ref_e, _, _ = sources[path]
-        assert epitopes["external_test"].isdisjoint(ref_e)
+        assert_isolated(epitopes["external_test"], ref_e)
         for split in SPLITS[1:]:
             assert_isolated(receptors[split], ref_c)

@@ -53,6 +53,9 @@ def test_recompute_multi_target_for_train_positives_and_donors(staged, cdr3):
     ("CASSHHHHHHHAF", "", "external_test"),
     ("CASSWWWWWWWWF", "", "internal_test"),
     ("", "NLVPMVATV", "external_test"),
+    ("", "NLVPMVATA", "external_test"),
+    ("", "NLVPMVAT", "external_test"),
+    ("", "NLVPMVATVA", "external_test"),
 ])
 def test_reference_leaks_including_donors(staged, seq, epitope, issue):
     refs = staged[2]
@@ -92,6 +95,7 @@ def test_negative_length_is_checked_even_if_eligibility_was_wrong(staged):
 @pytest.mark.parametrize("split,index,old,new", [
     ("internal_test", 1, "GILGFVFTL", "GLCTLVAML"),
     ("external_test", 2, "NLVPMVATV", "GILGFVFTL"),
+    ("external_test", 2, "NLVPMVATV", "GILGFVFTA"),
 ])
 def test_epitope_constraints_even_when_positive_evidence_matches(staged, split, index, old, new):
     out, mine, _, _ = staged

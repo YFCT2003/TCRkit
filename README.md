@@ -50,7 +50,7 @@ A successful build publishes exactly three files. Each has the header
 | --- | --- |
 | `output/train.csv` | May overlap reference training data |
 | `output/internal_test.csv` | Present in this build's training set |
-| `output/external_test.csv` | Absent from this build's training set and every supplied reference |
+| `output/external_test.csv` | At least two Levenshtein edits from every epitope in this build's training set and all supplied references |
 
 Across splits, and between either test set and any reference, CDR3β sequences must be
 at least two Levenshtein edits apart. TCRkit checks both labels before publishing.

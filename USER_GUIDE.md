@@ -70,8 +70,13 @@ positive pairs. Supply all available positive labels to reduce false negatives.
 TCRkit groups identical CDR3β sequences and chains of one-edit neighbours, including
 donor-only receptors. A match or a one-edit neighbour in any reference confines the
 whole group to training. Insertions, deletions and substitutions each cost one edit.
-Each known reference epitope is excluded from external testing. If only one dimension of
-a reference row is comparable, the other dimension remains unknown.
+Every external epitope must be at least two Levenshtein edits from every training
+epitope and every comparable reference epitope, regardless of HLA or label. This
+excludes identical peptides and one-edit neighbours, including reference peptides
+one residue shorter or longer. One-edit neighbours among eligible user peptides
+stay on the same side of the external split. Internal epitopes must still occur
+exactly in training. If only one dimension of a reference row is comparable, the
+other dimension remains unknown.
 
 The seed is 42. The search aims for 80% training, 10% internal and 10% external positives.
 Each split needs at least one positive and enough distinct legal donors for every
