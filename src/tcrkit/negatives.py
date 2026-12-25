@@ -15,7 +15,7 @@ import pandas as pd
 
 from tcrkit import defaults
 from tcrkit.reference import Binders
-from tcrkit.split import SPLITS, Split
+from tcrkit.split import Split
 
 UNKNOWN = "unknown"
 
@@ -51,9 +51,6 @@ class TargetRow:
 class Pairing:
     target: TargetRow
     donor: Donor
-    tier: int
-    phase: int
-    donor_used_count: int   # uses of this donor in this split *before* this pairing
 
 
 def tier_of(target: Pmhc, donor: Donor) -> int:
@@ -125,19 +122,16 @@ def pair_split(targets: Iterable[TargetRow], pool: tuple[Donor, ...], binders: B
             excluded = binders[p.epitope]
             chosen = next((d for d in unused[p] if not used_count[d.cdr3]
                            and d.cdr3 not in excluded), None)
-            phase = 1
             if chosen is None:
                 rest = [d for d in pool if d.cdr3 not in used_in_pmhc[p]
                         and d.cdr3 not in excluded]
                 if not rest:
                     raise RuntimeError(f"implementation defect: no legal donor left for "
                                        f"{target.entity_id} ({p.epitope}, {p.hla})")
-                phase = 2
                 chosen = min(
                     rest, key=lambda d: (used_count[d.cdr3], tier_of(p, d), tie[d.cdr3])
                 )
-            pairings.append(Pairing(target=target, donor=chosen, tier=tier_of(p, chosen),
-                                    phase=phase, donor_used_count=used_count[chosen.cdr3]))
+            pairings.append(Pairing(target, chosen))
             used_count[chosen.cdr3] += 1
             used_in_pmhc[p].add(chosen.cdr3)
     return pairings
@@ -150,9 +144,10 @@ def sample_csv_negatives(plan: Split, binders: Binders, user: pd.DataFrame,
     fields = ["reliable_positive", "cdr3_canon", "mhc_class", "hla_two_field"]
     evidence = pd.concat([table[fields] for table in (user, *references)], ignore_index=True)
     donors = donor_contexts(evidence, set(plan.donors["cdr3_canon"]))
-    seed = _subseed(defaults.SEED)
+    # Preserve the sampling seed prefix for reproducible pair assignments.
+    seed = hashlib.sha256(f"stage3:{defaults.SEED}".encode()).hexdigest()
     replacements = {}
-    for split in SPLITS:
+    for split in defaults.SPLITS:
         pool = sorted(plan.donors.loc[plan.donors["split"] == split, "cdr3_canon"])
         targets = []
         positives = plan.positives.loc[plan.positives["split"] == split]
@@ -162,11 +157,6 @@ def sample_csv_negatives(plan: Split, binders: Binders, user: pd.DataFrame,
         for match in pair_split(targets, tuple(donors[c] for c in pool), binders, seed):
             replacements[match.target.entity_id] = match.donor.cdr3
     return replacements
-
-
-def _subseed(sampling_seed: int) -> str:
-    """Derive a separate sampling seed. Keep the prefix stable for reproducibility."""
-    return hashlib.sha256(f"stage3:{sampling_seed}".encode("utf-8")).hexdigest()
 
 
 def _tie_break(seed: str, cdr3: str) -> str:

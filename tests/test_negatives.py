@@ -43,7 +43,7 @@ def test_hla_alone_distinguishes_targets_with_the_same_epitope():
     pool = (donor("A", alleles=(A2,)), donor("B", alleles=(B7,)))
     matches = negatives.pair_split([*targets(a, 1), *targets(b, 1, "b")], pool,
                                    {a.epitope: frozenset()}, SEED)
-    assert [(m.target.pmhc.hla, m.donor.cdr3, m.tier) for m in matches] == [
+    assert [(m.target.pmhc.hla, m.donor.cdr3, tier_of(m.target.pmhc, m.donor)) for m in matches] == [
         (A2, "B", 2), (B7, "A", 2),
     ]
 
@@ -82,7 +82,7 @@ def test_shared_hla_ranking_still_excludes_binders_per_epitope():
     pool = (donor("X", classes=("II",), alleles=()), donor("Y"))
     excluded = {a.epitope: frozenset({"X"}), b.epitope: frozenset({"Y"})}
     matches = negatives.pair_split([*targets(a, 1), *targets(b, 1, "b")], pool, excluded, SEED)
-    assert [(m.donor.cdr3, m.tier) for m in matches] == [("Y", 4), ("X", 1)]
+    assert [(m.donor.cdr3, tier_of(m.target.pmhc, m.donor)) for m in matches] == [("Y", 4), ("X", 1)]
 
 
 def pair_split(targets, legal, seed):
@@ -107,15 +107,16 @@ def replay(pairings, legal):
         p = x.target.pmhc
         unused = [d for d in legal[p] if not used[d.cdr3]]
         assert x.donor.cdr3 not in used_in_pmhc[p]
-        assert x.donor_used_count == used[x.donor.cdr3]
+        assert x.donor in legal[p]
+        tier = tier_of(p, x.donor)
         if unused:
-            assert x.phase == 1 and used[x.donor.cdr3] == 0
-            assert x.tier == min(tier_of(p, d) for d in unused)
+            assert used[x.donor.cdr3] == 0
+            assert tier == min(tier_of(p, d) for d in unused)
         else:
             rest = [d for d in legal[p] if d.cdr3 not in used_in_pmhc[p]]
-            assert x.phase == 2
-            assert (used[x.donor.cdr3], x.tier) == min((used[d.cdr3], tier_of(p, d))
-                                                       for d in rest)
+            assert (used[x.donor.cdr3], tier) == min(
+                (used[d.cdr3], tier_of(p, d)) for d in rest
+            )
         used[x.donor.cdr3] += 1
         used_in_pmhc[p].add(x.donor.cdr3)
 
@@ -137,11 +138,11 @@ def test_an_unused_donor_of_a_lower_tier_beats_a_used_donor_of_a_higher_tier():
     pool = (best, worst)
     pairings = pair_split([*targets(first, 1, "a"), *targets(second, 1, "b")],
                           {first: pool, second: pool}, SEED)
-    assert [(x.tier, x.phase) for x in pairings] == [(1, 1), (4, 1)]
+    replay(pairings, {first: pool, second: pool})
     assert [x.donor.cdr3 for x in pairings] == [best.cdr3, worst.cdr3]
 
 
-def test_phase_2_reuses_the_least_used_donor_first_and_only_then_the_lower_tier():
+def test_reuses_the_least_used_donor_first_and_only_then_the_lower_tier():
     """Donors may be reused across targets, starting with the least used."""
     best = donor(cdr3="CASSAAAAAAAAF", classes=("II",), alleles=())      # Tier 1 everywhere
     rest = [donor(cdr3=f"CASSB{i}EQYF", alleles=(A2,)) for i in range(2)]
@@ -151,8 +152,8 @@ def test_phase_2_reuses_the_least_used_donor_first_and_only_then_the_lower_tier(
     legal = {p: pool for p in pmhcs}
     pairings = pair_split([t for i, p in enumerate(pmhcs) for t in targets(p, 2, f"p{i}")],
                           legal, SEED)
-    assert [x.phase for x in pairings].count(2) == 3   # three of the six have to reuse
-    assert max(Counter(x.donor.cdr3 for x in pairings).values()) > 1
+    assert len(pairings) == 6
+    assert len({x.donor.cdr3 for x in pairings}) == 3
     replay(pairings, legal)
 
 
@@ -163,7 +164,7 @@ def test_the_traversal_is_a_pmhc_round_robin():
     pairings = pair_split([*targets(first, 2, "a"), *targets(second, 2, "b")],
                           {first: pool, second: pool}, SEED)
     assert [x.target.entity_id for x in pairings] == ["a0", "b0", "a1", "b1"]
-    assert all(x.phase == 1 for x in pairings)
+    assert len({x.donor.cdr3 for x in pairings}) == 4
 
 
 def test_the_same_seed_and_input_give_the_same_assignment():
@@ -179,7 +180,8 @@ def test_a_different_seed_moves_only_the_tie_break():
     pool = tuple(donor(cdr3=f"CASSD{i}EQYF") for i in range(4))
     same = pair_split(targets(p, 3), {p: pool}, SEED)
     other = pair_split(targets(p, 3), {p: pool}, "another seed")
-    assert [x.tier for x in other] == [x.tier for x in same]
+    assert other != same
+    assert [tier_of(p, x.donor) for x in other] == [tier_of(p, x.donor) for x in same]
     assert len({x.donor.cdr3 for x in other}) == 3
     replay(other, {p: pool})
 
