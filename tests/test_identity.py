@@ -1,20 +1,13 @@
-"""Canonical triplet identity and stable identifiers (spec §4.2, §4.3, §4.4, §3.2)."""
+"""Canonical triplet identity and stable identifiers."""
+from pathlib import Path
+
 import pytest
 
 from tcrkit.identity import (
-    ANCHOR_INCLUSIVE,
-    ANCHOR_TRIMMED,
-    ANCHOR_TRIMMED_CF,
-    FORMAT_ASSUMED,
-    SOURCE_DECLARED,
-    UNDECLARED,
-    UNRESOLVED,
     canon_cdr3,
     canon_epitope,
     canon_hla,
-    complete_hla_spelling,
     entity_id,
-    evidence_id,
     load_alleles,
 )
 
@@ -27,73 +20,20 @@ ALLELES = frozenset({
 })
 
 
-# --- CDR3beta (§4.2) -------------------------------------------------------------------
+# CDR3beta
 
 
-def test_undeclared_anchor_inclusive_sequence_is_taken_under_the_named_assumption():
-    """§4.2.3 B4: accepted as it stands, but the assumption it rests on is recorded."""
-    c = canon_cdr3("CASSIRSSYEQYF")
-    assert (c.canon, c.reason, c.convention) == ("CASSIRSSYEQYF", "", UNDECLARED)
-    assert c.identity_basis == FORMAT_ASSUMED
-    assert "default_anchor_inclusive_cf" in c.basis
-    assert "not source evidence" in c.basis
-
-
-def test_declared_anchor_inclusive_sequence_rests_on_the_declaration():
-    """§4.2.3 B1: the same sequence, but its identity now has a source declaration behind it."""
-    c = canon_cdr3("CASSIRSSYEQYF", ANCHOR_INCLUSIVE)
-    assert (c.canon, c.identity_basis, c.atypical_anchor) == (
-        "CASSIRSSYEQYF", SOURCE_DECLARED, "")
-
-
-def test_case_and_whitespace_are_normalised():
-    assert canon_cdr3(" cassirssyeqyf ").canon == "CASSIRSSYEQYF"
-
-
-@pytest.mark.parametrize("raw", ["CATSSTGTGGGETQY", "CASSGTSYGYT", "ASSIRSSYEQYF", "ASSIRSSYEQY",
-                                 "CASSLGQAYEQYV"])
-def test_undeclared_convention_never_adds_or_removes_anchor_residues(raw):
-    """Ruling 7 and §4.2.3 B5: a differing terminal residue is not evidence of a convention.
-
-    `C...YV` is included deliberately: it may be a real TRBJ2-7*02 junction, but with no
-    source declaration it is indistinguishable from a trimmed or truncated writing, so V1
-    does not release it (final ruling, §4.2.3 B5).
-    """
-    c = canon_cdr3(raw, UNDECLARED)
-    assert (c.canon, c.reason, c.identity_basis) == ("", "cdr3_boundary_unknown", UNRESOLVED)
-
-
-def test_declared_anchor_trimmed_cf_is_restored_with_its_basis():
-    """§4.2.3 B3a: the source states the omitted residues, so restoring them is determinate."""
-    c = canon_cdr3("ASSIRSSYEQY", ANCHOR_TRIMMED_CF)
-    assert (c.canon, c.convention, c.identity_basis) == (
-        "CASSIRSSYEQYF", ANCHOR_TRIMMED_CF, SOURCE_DECLARED)
-    assert "the omitted residues are C and F" in c.basis
-
-
-def test_declared_anchor_trimmed_without_the_residues_is_unresolved():
-    """§4.2.3 B3b (final ruling 1): declaring only that the anchors were omitted does not say
-    which they were, so no restoration is determinate and nothing is guessed."""
-    c = canon_cdr3("ASSIRSSYEQY", ANCHOR_TRIMMED)
-    assert (c.canon, c.reason, c.identity_basis) == (
-        "", "cdr3_anchor_residues_undeclared", UNRESOLVED)
-
-
-@pytest.mark.parametrize(
-    "raw, end",
-    [
-        ("CASSLGQAYEQYV", "j_anchor"),   # the TRBJ2-7*02 case: J-PHE 118 replaced by Val
-        ("ASSIRSSYEQYF", "c_anchor"),
-        ("ASSIRSSYEQYV", "both"),
-    ],
-)
-def test_declared_anchor_inclusive_keeps_an_atypical_anchor_verbatim(raw, end):
-    """§4.2.3 B2: under that declaration the terminal residue is real, not a defect. It is
-    kept as it stands, flagged, and its eligibility is unaffected."""
-    c = canon_cdr3(raw, ANCHOR_INCLUSIVE)
-    assert (c.canon, c.reason) == (raw, "")
-    assert (c.identity_basis, c.atypical_anchor) == (SOURCE_DECLARED, end)
-    assert "not rewritten" in c.basis
+@pytest.mark.parametrize("raw,expected,padded", [
+    (" cassirssyeqyf ", "CASSIRSSYEQYF", False),
+    ("CASSLGQAYEQYV", "CASSLGQAYEQYV", False),
+    ("CATSSTGTGGGETQY", "CATSSTGTGGGETQY", False),
+    ("ASSIRSSYEQY", "CASSIRSSYEQYF", True),
+    ("ASSIRSSYEQYF", "CASSIRSSYEQYFF", True),
+])
+def test_first_c_is_the_only_boundary_test(raw, expected, padded):
+    result = canon_cdr3(raw)
+    assert (result.canon, result.padded, result.reason) == (expected, padded, "")
+    assert canon_cdr3(result.canon).canon == expected
 
 
 @pytest.mark.parametrize(
@@ -116,12 +56,7 @@ def test_declared_chain_other_than_trb_is_a_conflict():
     assert canon_cdr3("CASSIRSSYEQYF", chain="TRB").canon == "CASSIRSSYEQYF"
 
 
-def test_unknown_convention_is_a_programming_error():
-    with pytest.raises(ValueError, match="convention"):
-        canon_cdr3("CASSIRSSYEQYF", "anchor_guessed")
-
-
-# --- Epitope (§4.3) --------------------------------------------------------------------
+# Epitope
 
 
 def test_epitope_case_and_whitespace_normalised():
@@ -144,34 +79,64 @@ def test_ligands_outside_the_strict_task(raw, reason):
 
 
 def test_mixed_case_is_not_de_modified_into_the_plain_peptide():
-    """§4.3: a modified ligand must not be stripped of its modification and treated as the
+    """A modified ligand must not be stripped of its modification and treated as the
     same peptide; mixed case may encode one, so it is kept out of the strict task."""
     modified = canon_epitope("GILGpFVFTL")
     assert (modified.canon, modified.reason) == ("", "epitope_mixed_case")
     assert canon_epitope("GILGFVFTL").canon != modified.canon
 
 
-# --- HLA (§4.4) ------------------------------------------------------------------------
+# HLA
 
 
 @pytest.mark.parametrize(
-    "raw, repair",
+    "raw, canonical",
     [
-        ("HLA-A02:01", "inserted * separator"),
-        ("A*02:01", "added HLA- prefix"),
-        ("DQA1*01:02", "added HLA- prefix"),
-        ("HLA-A*02:01", ""),
+        ("HLA-A02:01", "HLA-A*02:01"),
+        ("A*02:01", "HLA-A*02:01"),
+        ("DQA1*01:02", "HLA-DQA1*01:02"),
+        ("HLA-A*02:01", "HLA-A*02:01"),
     ],
 )
-def test_incomplete_spellings_are_completed_deterministically_with_a_basis(raw, repair):
-    value, basis = complete_hla_spelling(raw)
-    assert value.startswith("HLA-") and "*" in value
-    assert basis == repair
+def test_normalized_spelling_preserves_locus(raw, canonical):
+    assert canon_hla(raw, ALLELES).canon == canonical
 
 
 def test_both_incomplete_spellings_resolve_to_the_same_allele():
     assert canon_hla("HLA-A02:01", ALLELES).two_field == canon_hla("A*02:01", ALLELES).two_field == "HLA-A*02:01"
-    assert canon_hla("HLA-A02:01", ALLELES).basis == "inserted * separator"
+
+
+@pytest.mark.parametrize("raw", [
+    "A0201", "A*0201", "HLA-A0201", "HLA-A*0201", "A:02:01",
+    "hla-a:02:01", "A*2:1", "HLA-A*02:1", " a*02 : 01 ",
+])
+def test_alternate_hla_spellings(raw):
+    h = canon_hla(raw, ALLELES)
+    assert h.canon == h.two_field == "HLA-A*02:01"
+    assert h.confirmed and h.reason == ""
+
+
+def test_compact_high_resolution_and_three_digit_fields_are_preserved():
+    h = canon_hla("A02010101", ALLELES)
+    assert (h.canon, h.two_field) == ("HLA-A*02:01:01:01", "HLA-A*02:01")
+    assert canon_hla("A*02:101", {"A*02:101"}).two_field == "HLA-A*02:101"
+
+
+@pytest.mark.parametrize("raw", [
+    "A2", "A*02", "A0201/B0702", "A0201,B0702", "A*02:01(K66A)",
+    "Mamu-A*02:01", "A*02:01Z", "A*0201N", "A*0201P", "A*02:01:XX",
+    "A*08:01", "A*02:15", "A*02:01;B*07:02", "A*02:01+ B*07:02",
+    "HLA", "H2", "DR", "MHC-I", "HLA-A", "HLA-DQ2.5", "A02",
+])
+def test_no_implicit_alleles_for_unresolved_or_modified_names(raw):
+    h = canon_hla(raw, ALLELES)
+    assert not h.two_field and not h.confirmed and h.reason
+
+
+def test_nonhuman_haplotype_and_compact_class_ii_do_not_become_targets():
+    assert canon_hla("H-2-IAb", ALLELES).reason == "hla_non_human"
+    h = canon_hla("DRB1*1101", ALLELES)
+    assert (h.reason, h.mhc_class, h.confirmed) == ("hla_class_ii", "II", True)
 
 
 def test_two_field_class_i_allele_is_final_positive_eligible():
@@ -180,20 +145,16 @@ def test_two_field_class_i_allele_is_final_positive_eligible():
 
 
 def test_high_resolution_information_is_kept():
-    """§4.4: the two-field allele is the Final Positive requirement; the source's own
-    resolution is not thrown away."""
+    """Keep the source resolution alongside the two-field output."""
     h = canon_hla("HLA-A*02:01:01:01", ALLELES)
     assert (h.canon, h.two_field) == ("HLA-A*02:01:01:01", "HLA-A*02:01")
 
 
 def test_syntactically_valid_allele_absent_from_the_release_is_invalid():
-    """§4.4: a regular expression is not the only validation; existence comes from the
-    pinned IPD-IMGT/HLA release. A renamed or deleted allele lands here too: V1 pins
-    Allelelist.txt alone and resolves no historical alias, deferred by §4.4 (Rev 1.3) and
-    declared as §12 L15. It is reported, never resolved and never silently accepted."""
+    """A well-formed name must still exist in the pinned release."""
     h = canon_hla("HLA-A*02:999", ALLELES)
     assert (h.two_field, h.reason) == ("", "hla_allele_not_in_release")
-    assert h.canon == "HLA-A*02:999"  # identity kept for exposure matching
+    assert h.canon == "HLA-A*02:999"  # preserve the input spelling
 
 
 @pytest.mark.parametrize(
@@ -242,15 +203,15 @@ def test_class_ii_pair_keeps_an_identity_for_matching():
     ],
 )
 def test_confirmed_marks_a_restriction_the_release_knows(raw, confirmed):
-    """Section 4.5: Full needs a known restriction; missing, ambiguous or not fully
-    specified makes the positive relation Partial instead."""
+    """Only fully specified, verified restrictions are confirmed."""
     assert canon_hla(raw, ALLELES).confirmed is confirmed
 
 
-# --- Pinned release and identifiers (§3.2, §9) ------------------------------------------
+# Pinned release and identifiers
 
 
-def test_load_alleles_reads_the_pinned_release(mini):
+def test_load_alleles_reads_the_pinned_release():
+    mini = Path(__file__).parent / "fixtures/mini"
     alleles = load_alleles(mini / "resources" / "ipd_imgt_hla" / "3.66.0" / "Allelelist.txt")
     assert "A*02:01" in alleles
     assert "A*02:999" not in alleles
@@ -268,16 +229,3 @@ def test_entity_id_is_a_function_of_the_canonical_triplet_only():
     assert a == entity_id("CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01")
     assert a != entity_id("CASSIRSSYEQYF", "GILGFVFTL", "")
     assert a != entity_id("CASSIRSSYEQYF", "NLVPMVATV", "HLA-A*02:01")
-
-
-def test_evidence_id_separates_assets_and_identical_rows():
-    row = ("CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01", "1")
-    assert evidence_id("a", row, 0) != evidence_id("b", row, 0)
-    assert evidence_id("a", row, 0) != evidence_id("a", row, 1)
-    assert evidence_id("a", row, 0) == evidence_id("a", row, 0)
-
-
-def test_evidence_and_entity_ids_differ_for_the_same_record():
-    """§3.2: evidence, canonical entity and sample identifiers need not be the same."""
-    row = ("CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01", "1")
-    assert evidence_id("a", row, 0) != entity_id("CASSIRSSYEQYF", "GILGFVFTL", "HLA-A*02:01")

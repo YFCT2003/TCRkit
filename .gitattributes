@@ -1,2 +1,2 @@
-# Fixture bytes are pinned by sha256 in their manifests: never rewrite line endings.
+# Preserve the original bytes of the pinned allele subset.
 tests/fixtures/** -text

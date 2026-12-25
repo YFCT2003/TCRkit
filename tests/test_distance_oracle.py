@@ -1,11 +1,13 @@
-"""The indexed neighbour enumeration against its all-pairs oracle (spec §5.2, §10)."""
+"""The indexed neighbour enumeration against its all-pairs oracle."""
 import random
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from rapidfuzz.distance.Levenshtein import distance
 
-from tcrkit.distance import neighbor_pairs, neighbor_pairs_bruteforce
+from distance_oracle import neighbor_pairs_bruteforce
+from tcrkit.distance import cross_pairs, neighbor_pairs
 
 pytestmark = pytest.mark.oracle
 
@@ -16,7 +18,7 @@ pytestmark = pytest.mark.oracle
     k=st.integers(min_value=1, max_value=5),
 )
 def test_index_equals_oracle_on_random_small_corpora(seqs, k):
-    """§5.2: the indexed enumeration and the all-pairs oracle agree pair for pair."""
+    """The indexed enumeration and the all-pairs oracle agree pair for pair."""
     assert neighbor_pairs(seqs, k) == neighbor_pairs_bruteforce(seqs, k)
 
 
@@ -28,3 +30,13 @@ def test_index_equals_oracle_on_cdr3_like_corpora(seed):
     seqs = ["C" + "".join(rng.choices("ASLGQ", k=rng.randint(8, 18))) + "F" for _ in range(150)]
     for k in (1, 2, 3, 4):
         assert neighbor_pairs(seqs, k) == neighbor_pairs_bruteforce(seqs, k)
+
+
+@settings(max_examples=150, deadline=None)
+@given(a=st.sets(st.text("ACDG", min_size=1, max_size=8), max_size=25),
+       b=st.sets(st.text("ACDG", min_size=1, max_size=8), max_size=25),
+       k=st.integers(min_value=1, max_value=4))
+def test_cross_pairs_match_exhaustive_comparison(a, b, k):
+    expected = {(x, y) for x in a for y in b if distance(x, y) < k}
+    assert cross_pairs(a, b, k) == expected
+    assert cross_pairs(b, a, k) == {(y, x) for x, y in expected}

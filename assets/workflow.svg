@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="260" viewBox="0 0 1000 260" role="img" aria-labelledby="title desc">
+  <title id="title">How TCRkit builds three datasets</title>
+  <desc id="desc">The user table supplies examples and donors. Reference training tables constrain the split and supply binding evidence. TCRkit groups receptors, splits the data, pairs examples within each split and validates three CSVs.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0L7 3.5 0 7Z" fill="#476176"/>
+    </marker>
+    <g id="file" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 0h12l6 6v17H0zM12 0v6h6M4 12h10M4 17h10"/>
+    </g>
+  </defs>
+  <rect width="1000" height="260" rx="16" fill="#f5f8fb"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#142e46">
+    <g font-size="14" font-weight="700" letter-spacing="2" fill="#4a6479">
+      <text x="25" y="31">INPUTS</text>
+      <text x="355" y="31">TCRKIT BUILD</text>
+      <text x="730" y="31">OUTPUTS</text>
+    </g>
+    <g stroke="#476176" stroke-width="2" fill="none" marker-end="url(#arrow)">
+      <path d="M294 88h52"/>
+      <path d="M294 194h52" stroke-dasharray="5 4"/>
+      <path d="M668 141h26V75h28"/>
+      <path d="M668 141h54"/>
+      <path d="M668 141h26v66h28"/>
+    </g>
+    <rect x="24" y="47" width="270" height="82" rx="10" fill="#daf3ee" stroke="#93d4c5"/>
+    <rect x="24" y="153" width="270" height="82" rx="10" fill="#e7ebff" stroke="#b7c3f4"/>
+    <g font-size="20" font-weight="700">
+      <text x="42" y="80" fill="#106b5e">Your labelled CSV</text>
+      <text x="42" y="186" fill="#3f4b9d">Reference CSVs</text>
+    </g>
+    <g font-size="17">
+      <text x="42" y="106">Examples and donors</text>
+      <text x="42" y="212">Constraints and evidence</text>
+    </g>
+    <rect x="355" y="47" width="313" height="188" rx="10" fill="#142e46"/>
+    <path d="M383 78v125" stroke="#628293" stroke-width="2"/>
+    <g fill="#70e0c7" stroke="#142e46" stroke-width="4">
+      <circle cx="383" cy="78" r="8"/><circle cx="383" cy="120" r="8"/>
+      <circle cx="383" cy="162" r="8"/><circle cx="383" cy="204" r="8"/>
+    </g>
+    <g font-size="18" fill="#fff">
+      <text x="406" y="84">Normalize and filter</text>
+      <text x="406" y="126">Group receptors and split</text>
+      <text x="406" y="168">Pair rows within each split</text>
+      <text x="406" y="210">Check all three files</text>
+    </g>
+    <g fill="white" stroke="#c5d3df">
+      <rect x="730" y="47" width="246" height="56" rx="9"/>
+      <rect x="730" y="113" width="246" height="56" rx="9"/>
+      <rect x="730" y="179" width="246" height="56" rx="9"/>
+    </g>
+    <g color="#106b5e">
+      <use href="#file" x="746" y="63"/><use href="#file" x="746" y="129"/><use href="#file" x="746" y="195"/>
+    </g>
+    <g font-family="Consolas, 'Courier New', monospace" font-size="18" font-weight="700">
+      <text x="779" y="81">train.csv</text>
+      <text x="779" y="147">internal_test.csv</text>
+      <text x="779" y="213">external_test.csv</text>
+    </g>
+  </g>
+</svg>

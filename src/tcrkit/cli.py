@@ -1,130 +1,83 @@
-"""Command-line entry point. Exit codes: 0 certified pass (warnings included), 2 infeasible,
-3 failed, 4 configuration/input error (spec §7.2, §9, architecture §6).
-
-The subcommands are fixed at `validate`, `build`, `sample` and `audit`: no per-stage
-subcommand and no `--stop-after` (ruling 2 of `.scratch/tcrkit-v1/spec.md` §2).
-"""
+"""Build three checked CSVs from user and reference training data."""
 from __future__ import annotations
 
 import argparse
+import csv
 import sys
 from pathlib import Path
 
-from tcrkit.config import ConfigError
-from tcrkit.io import InputError
-from tcrkit.run import audit_run, run, validate
+from tcrkit.checks import CheckError
+from tcrkit.pipeline import build_csv
+from tcrkit.readers import CsvInput, InputError, print_message
+from tcrkit.split import Infeasible
 
-EXIT_CONFIG_ERROR = 4
+EXIT_INPUT_ERROR = 4
 
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse's default exit code 2 would collide with "infeasible"
         self.print_usage(sys.stderr)
-        self.exit(EXIT_CONFIG_ERROR, f"{self.prog}: error: {message}\n")
+        self.exit(EXIT_INPUT_ERROR, f"{self.prog}: error: {message}\n")
 
 
-def _validate(args) -> int:
-    try:
-        v = validate(args.config, args.resources)
-    except (ConfigError, InputError) as e:
-        print(f"tcrkit validate: error: {e}", file=sys.stderr)
-        return EXIT_CONFIG_ERROR
-    by_source = {}
-    for a in v.assets:
-        by_source.setdefault((a["role"], a["source"]), []).append(a)
-    print("configuration and inputs valid")
-    print(f"  IPD-IMGT/HLA release: {v.config.resources.ipd_imgt_hla_release} ({v.ipd_dir})")
-    print(f"  sources: {len(by_source)}, input files: {len(v.assets)}, records: {sum(a['row_count'] for a in v.assets)}")
-    for (role, source), assets in by_source.items():
-        a = assets[0]
-        status = f", coverage_status {a['coverage_status']}" if "coverage_status" in a else ""
-        print(f"  {role}: {source} {a['dataset_version']} (parser_version {a['parser_version']}{status})")
-        for x in assets:
-            split = f" [{x['split']}]" if x["split"] else ""
-            print(f"    {x['asset_id']}{split}: {x['row_count']} rows, {x['accepted_count']} source records, labels {x['label_counts']}")
-    return 0
+def _source(filename: str) -> CsvInput:
+    return CsvInput(Path(filename), {})
 
 
-def _build(args) -> int:
-    return _run(args, reuse=None)
+class _Column(argparse.Action):
+    """Bind a column to the most recently opened file, in argument order."""
 
-
-def _sample(args) -> int:
-    return _run(args, reuse=args.reuse)
-
-
-def _run(args, reuse: Path | None) -> int:
-    try:
-        result = run(args.config, args.out, args.resources, reuse=reuse)
-    except (ConfigError, InputError) as e:
-        print(f"tcrkit {args.command}: error: {e}", file=sys.stderr)
-        return EXIT_CONFIG_ERROR
-    stream = sys.stdout if result.exit_code == 0 else sys.stderr
-    print(f"{result.status}: {result.message}", file=stream)
-    print(f"  run bundle: {result.path}", file=stream)
-    if result.audit is not None:
-        for check in result.audit.checks:
-            mark = "ok  " if check.passed else "FAIL"
-            print(f"  {mark} {check.name} ({check.independence})", file=stream)
-        for warning in result.audit.warnings:
-            print(f"  warning: {warning['warning']}", file=stream)
-    if result.exit_code != 0:
-        print("  this run is NOT certified; its products are kept and marked as such",
-              file=stream)
-    return result.exit_code
-
-
-def _audit(args) -> int:
-    try:
-        report = audit_run(args.run)
-    except (ConfigError, InputError) as e:
-        print(f"tcrkit audit: error: {e}", file=sys.stderr)
-        return EXIT_CONFIG_ERROR
-    stream = sys.stdout if report.status != "failed" else sys.stderr
-    print(f"{report.status} (read-only audit of {args.run})", file=stream)
-    for check in report.checks:
-        mark = "ok  " if check.passed else "FAIL"
-        print(f"  {mark} {check.name} ({check.independence})", file=stream)
-    for warning in report.warnings:
-        print(f"  warning: {warning['warning']}", file=stream)
-    return 0 if report.status != "failed" else 3
-
-
-def build_parser() -> argparse.ArgumentParser:
-    p = _Parser(prog="tcrkit", description="Auditable TCR-HLA-Epitope benchmark dataset curation.")
-    sub = p.add_subparsers(dest="command", required=True, parser_class=_Parser)
-    resources = dict(type=Path, default=Path("resources"),
-                     help="directory holding ipd_imgt_hla/<release>/ (default: ./resources)")
-
-    v = sub.add_parser("validate", help="check the configuration and input manifests only")
-    v.add_argument("--config", type=Path, required=True)
-    v.add_argument("--resources", **resources)
-    v.set_defaults(func=_validate)
-
-    b = sub.add_parser("build", help="run Stages 1-4 and write a run bundle")
-    b.add_argument("--config", type=Path, required=True)
-    b.add_argument("--out", type=Path, required=True)
-    b.add_argument("--resources", **resources)
-    b.set_defaults(func=_build)
-
-    s = sub.add_parser("sample", help="rerun Stage 3 and the audit on an existing run's "
-                                      "frozen Stage 1 and Stage 2 products")
-    s.add_argument("--config", type=Path, required=True)
-    s.add_argument("--reuse", type=Path, required=True)
-    s.add_argument("--out", type=Path, required=True)
-    s.add_argument("--resources", **resources)
-    s.set_defaults(func=_sample)
-
-    a = sub.add_parser("audit", help="independent read-only audit of an existing run")
-    a.add_argument("--run", type=Path, required=True)
-    a.set_defaults(func=_audit)
-    return p
+    def __call__(self, parser, namespace, values, option_string=None):
+        source = namespace.ref[-1] if namespace.ref else namespace.data
+        if source is None:
+            parser.error(f"place USER.csv before {option_string}")
+        if self.dest in source.columns or not values.strip():
+            raise InputError(f"{source.path}: specify one nonempty {option_string} column.")
+        source.columns[self.dest] = values.strip()
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    return args.func(args)
+    parser = _Parser(prog="tcrkit", description="Prepare TCR-HLA-epitope datasets.")
+    sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
+    build = sub.add_parser(
+        "build", help="build three checked CSV files", allow_abbrev=False,
+        usage=("%(prog)s USER.csv --cdr3b COL --epitope COL --hla COL --label COL "
+               "[--chain COL] [--species COL] --ref TRAIN.csv --cdr3b COL --epitope COL "
+               "[--hla COL] [--label COL] [--chain COL] [--species COL] [--ref ...] [--out DIR]"),
+        description="Column options apply to the preceding file. Start each reference with --ref.",
+    )
+    build.add_argument("data", type=_source, metavar="USER.csv", help="labelled user records")
+    build.add_argument("--ref", type=_source, action="append", required=True,
+                       metavar="TRAIN.csv", help="start one reference with its own columns")
+    for flag, meaning in (
+        ("cdr3b", "confirmed beta-chain CDR3 (required for every file)"),
+        ("epitope", "epitope (required for every file)"),
+        ("hla", "HLA allele (required for user data)"),
+        ("label", "binding label, 1 or 0 (required for user data)"),
+        ("chain", "chain identifier (optional)"),
+        ("species", "TCR species (optional)"),
+    ):
+        build.add_argument(f"--{flag}", action=_Column, metavar="COL", help=meaning)
+    build.add_argument("--out", type=Path, default=Path("output"), metavar="DIR",
+                       help="new output directory (default: output/). Never overwrites.")
+    try:
+        args = parser.parse_args(argv)
+        build_csv(args.data, args.ref, output=args.out)
+    except InputError as exc:
+        print_message(f"tcrkit build: {exc}", sys.stderr)
+        return EXIT_INPUT_ERROR
+    except Infeasible as exc:
+        print_message(f"tcrkit build: {args.data.path}: {exc}", sys.stderr)
+        return 2
+    except KeyError as exc:
+        print(f"tcrkit build: {args.data.path}: missing required build index entry {exc}. "
+              "Output not published. Report this internal error.", file=sys.stderr)
+        return 3
+    except (CheckError, OSError, csv.Error, UnicodeError, RuntimeError) as exc:
+        print_message(f"tcrkit build: {args.data.path}: output not published: {exc}", sys.stderr)
+        return 3
+    return 0
 
 
 if __name__ == "__main__":

@@ -11,6 +11,48 @@
       "url": "https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/Allelelist.txt",
       "sha256": "1913c5f748e6d649017996686e135dc6ffedc53215d4da7efad8f9165f3d2f35",
       "bytes": 970839
+    },
+    {
+      "path": "3.66.0/msf/A_prot.msf",
+      "url": "https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/msf/A_prot.msf",
+      "sha256": "de9fab278060efd66780589b8b4b831b3ec8f96c2fb34ef724650ef922b10cf9",
+      "bytes": 6345741,
+      "retrieved": "2026-12-25"
+    },
+    {
+      "path": "3.66.0/msf/B_prot.msf",
+      "url": "https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/msf/B_prot.msf",
+      "sha256": "888a7bfa4ab7cb8fe5aeb7e8cb78d88d77895bf19bbb69be59bb7369628af838",
+      "bytes": 8784415,
+      "retrieved": "2026-12-25"
+    },
+    {
+      "path": "3.66.0/msf/C_prot.msf",
+      "url": "https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/msf/C_prot.msf",
+      "sha256": "da7b9081a30d4f7d01944f61957d2fae9d0882017d2fdd49800aa5ed69006247",
+      "bytes": 6801894,
+      "retrieved": "2026-12-25"
+    },
+    {
+      "path": "3.66.0/fasta/A_nuc.fasta",
+      "url": "https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/fasta/A_nuc.fasta",
+      "sha256": "b9a35a67a5dc68e9333cf86779b6bd954b1ea3a2765cbc930dab7801f7c47e58",
+      "bytes": 9497045,
+      "retrieved": "2026-12-25"
+    },
+    {
+      "path": "3.66.0/fasta/B_nuc.fasta",
+      "url": "https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/fasta/B_nuc.fasta",
+      "sha256": "50034affbde69c6be2a88180fbbc24b47e43906fa55cbf588b74dd0855abfa7a",
+      "bytes": 11253286,
+      "retrieved": "2026-12-25"
+    },
+    {
+      "path": "3.66.0/fasta/C_nuc.fasta",
+      "url": "https://raw.githubusercontent.com/ANHIG/IMGTHLA/b2055ea33ef464781b9e8ecab20b275b6704f878/fasta/C_nuc.fasta",
+      "sha256": "70f70b208f7d61b601169c318a5eaf82a3cde4a7e7fb799c1ec73be669f8f18a",
+      "bytes": 9826943,
+      "retrieved": "2026-12-25"
     }
   ]
 }

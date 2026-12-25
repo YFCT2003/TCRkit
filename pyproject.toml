@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tcrkit"
 version = "0.1.0"
-description = "Auditable TCR-HLA-Epitope benchmark dataset curation toolkit"
+description = "Build training and test CSVs for TCR-pMHC binding prediction"
 readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.11"
 dependencies = [
+    "mhcgnomes==3.107.2",
     "pandas",
-    "pyarrow",
-    "pydantic>=2",
-    "PyYAML",
+    "numpy",
     "rapidfuzz",
     "scipy",
 ]
@@ -23,8 +23,18 @@ dev = ["hypothesis", "pytest"]
 [project.scripts]
 tcrkit = "tcrkit.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["tcrkit", "tcrkit._resources"]
+package-dir = {"" = "src", "tcrkit._resources" = "resources"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+"tcrkit._resources" = [
+    "ipd_imgt_hla/3.66.0.source.json",
+    "ipd_imgt_hla/3.66.0/Allelelist.txt",
+    "ipd_imgt_hla/3.66.0/msf/[ABC]_prot.msf",
+    "ipd_imgt_hla/3.66.0/fasta/[ABC]_nuc.fasta",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -32,6 +42,4 @@ addopts = "--strict-markers"
 markers = [
     "unit: module-level unit tests",
     "oracle: optimised implementation vs exhaustive oracle",
-    "stage: per-stage input/output contract tests",
-    "acceptance: spec section 11 acceptance scenarios (merge gate)",
 ]
