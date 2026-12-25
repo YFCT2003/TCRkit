@@ -1,9 +1,17 @@
 # TCRkit user guide
 
-Use the [build command](README.md#quick-start) with your labelled table and the training
-tables of the models you want to compare. TCRkit reads the originals without editing them.
-The default destination is `output/`. Use `--out runs/combined` to choose a new directory.
-Missing parent directories are created. The destination itself must not already exist.
+For installation and a runnable Bash example, see the [README](README.md#quick-start).
+This guide follows a build from the input columns to the checks on the final CSVs.
+
+- [Input columns](#input-columns) and [PowerShell example](#powershell-example)
+- [Normalization and filtering](#normalization-and-filtering)
+- [Splitting and negative sampling](#splitting-and-negative-sampling)
+- [HLA sequence mapping](#hla-sequence-mapping) and [offline deployment](#offline-deployment)
+- [Reading the results](#reading-the-results) and [common errors](#common-errors)
+
+TCRkit reads the original CSVs without modifying them. It writes to `output/` in
+the working directory by default. Use `--out runs/combined` to select a new directory.
+TCRkit creates missing parents and rejects an existing destination.
 
 ## Input columns
 
@@ -28,40 +36,200 @@ in a copy if needed. Check the mappings printed for every file.
 
 ### PowerShell example
 
+Run this from the repository root after installation. It uses the same [synthetic
+inputs](examples/) as the README and writes to a separate destination.
+
 ```powershell
-tcrkit build example_data/self_model/training.csv `
-    --cdr3b cdr3b --epitope peptide --hla mhc --label label --species TCR_SPECIES `
-    --ref example_data/PISTE/train_data.csv `
-    --cdr3b CDR3 --epitope MT_pep --hla HLA_type --label Label `
-    --ref example_data/epiTCR/train.csv `
-    --cdr3b CDR3b --epitope epitope --hla HLA --label binder `
+tcrkit build examples/user.csv `
+    --cdr3b cdr3b --epitope peptide --hla mhc --label label --species species `
+    --ref examples/reference_a.csv `
+    --cdr3b CDR3 --epitope Antigen --hla HLA --label Label `
+    --ref examples/reference_b.csv `
+    --cdr3b receptor --epitope epitope --hla allele --label binder `
     --out runs/combined
 ```
 
-Replace these local example paths and headers with your own. This example uses
-`TCR_SPECIES` to exclude non-human user samples and donors. Without `--species`,
-no species filter is applied. Use human-only user data in that case.
+To use one reference, remove the second `--ref` and its column options. To add
+another, repeat `--ref PATH` followed by its mappings. Check the printed paths
+and headers, especially when several sources have a file named `train.csv`.
+Changing the reference list can change the [eligible sample count](#known-positives-and-multi-target-exclusion).
 
-- **CDR3β**. Use `--cdr3b CDR3` only if the source confirms beta chains or you
-  supply a chain column with `--chain`. For a generic `CDR3` with a selected
-  chain column, only rows marked `TRB`, `B`, `BETA`, `TCRB` or `β` supply
-  receptors. A conflicting chain value also disqualifies an explicit beta sequence.
-- **HLA**. Select the allele column. In the second reference above, `HLA` contains
-  allele names and `MHC` contains sequences. Only the selected `HLA` column is used.
-  The receptor species is a separate attribute. Select it with `--species` when
-  your data include TCRs from multiple species, even if every MHC is human.
-- **Labels**. Confirm that `1` means positive and `0` means negative. A reference
-  with no `--label` or only blank labels still constrains both tests, but contributes
-  no known positive pairs. TCRkit prints a warning. Provide all available labels.
+### Choosing columns for your data
 
-The three output files use `Epitope,HLA,HLA_pseudo,HLA_full,CDR3B,Label`. To read a file with this
-header, specify `--cdr3b CDR3B --epitope Epitope --hla HLA --label Label`.
+- **Chain.** Confirm that `--cdr3b` selects a beta-chain sequence. For mixed
+  chains, specify `--chain`. Accepted values are `TRB`, `B`, `BETA`, `TCRB` and `β`,
+  ignoring case. Other nonempty values disqualify the receptor. With a column
+  named `CDR3` and a selected chain column, a blank chain also disqualifies it.
+  Other sequence headers allow blank chain cells. Resolve uncertain rows before use.
+- **Species.** Select the TCR species with `--species` for mixed user data.
+  Human HLA alone does not establish human TCR origin. The filter accepts `human`,
+  `Homo sapiens` and `9606`, ignoring case, whitespace, hyphens and underscores.
+  Other nonempty values exclude user samples and donors. Blank cells pass this
+  filter. Omitting the option disables it entirely. Verify human origin separately
+  for rows with missing metadata.
+- **HLA.** Select the allele column even if the table also contains protein
+  sequences. If a reference supplies only sequences, omit `--hla`. TCRkit does
+  not infer an allele from a sequence.
+- **Labels.** Use `1` for a positive and `0` for a negative. For a confirmed
+  positive-only user table, add a column filled with `1` in a copy. Reference
+  labels may be blank. A missing or entirely blank reference label column triggers
+  a warning. That file still constrains the split but contributes no known positive
+  pairs. An unselected column is ignored even when its header is `Label`.
+
+### How each input contributes
+
+| Use | User table | Reference training tables |
+| --- | --- | --- |
+| Exported positives and donor receptors | Eligible positive records | Never |
+| Known binding pairs and multi-target filtering | Comparable positives | Comparable positives |
+| Evidence for donor ranking | Positive records | Positive records |
+| Test exclusions against reference data | Candidates being checked | All comparable sequences, including negative and unlabelled rows |
+
+Each reference contributes its comparable receptors and peptides independently.
+For example, a row with `XXX` in the receptor field can still block its peptide
+from the external set. A missing peptide leaves the receptor available for
+comparison. Missing HLA does not invalidate either sequence. A reference with
+no comparable receptors or no comparable peptides stops the build.
+
+## Normalization and filtering
+
+### Sequence identity
+
+The same normalization applies to user and reference records. Both sequence
+fields use the 20 standard amino acid codes `ACDEFGHIKLMNPQRSTVWY`.
+
+1. **CDR3β.** Remove whitespace and uppercase the sequence. Reject an empty
+   value, conflicting chain, stop character (`*`) or unresolved residue before
+   adding anything. Keep a valid sequence starting with C. Otherwise prepend C
+   and append F. The final residue does not influence this decision.
+2. **Epitope.** Remove whitespace and accept uppercase or lowercase peptides.
+   Convert lowercase to uppercase. Reject mixed case because it may encode a
+   modification. Empty sequences and nonstandard residues are invalid.
+3. **HLA.** Parse each distinct name with [mhcgnomes](https://pypi.org/project/mhcgnomes/).
+   Keep the raw value and parsed resolution in memory. Verify the first two
+   fields against IPD-IMGT/HLA 3.66.0. For example, `A0201`, `A*2:1` and
+   `HLA-A*02:01:01:01` share the key `HLA-A*02:01`. Only unambiguous HLA-A,
+   HLA-B and HLA-C alleles qualify as targets. Serotypes, one-field names,
+   expression suffixes, G/P groups, mutants and multiple alternatives do not.
+
+| Raw CDR3β | Result | Reason |
+| --- | --- | --- |
+| `CASSLGQETQYV` | `CASSLGQETQYV` | Starts with C, even though it ends in V |
+| `ASSLGQETQY` | `CASSLGQETQYF` | Both ends padded |
+| `ASSLGQETQF` | `CASSLGQETQFF` | An existing F is retained |
+| `XXX` | Invalid | `cdr3_unresolved_residue` |
+
+The leading-C heuristic can miss a trimmed sequence that still starts with C
+or add residues to an already complete sequence. Inspect the padding rate for
+each source and verify the original convention if the rate is unexpected.
+
+### Known positives and multi-target exclusion
+
+Before applying task filters, collect each distinct normalized CDR3β–peptide
+pair labelled `1` across all inputs. This includes comparable pairs with missing
+HLA or off-task lengths. Keep these pairs for negative exclusion even if a row
+later fails the user filters.
+
+Count distinct positive peptides per CDR3β. Two or more exclude that receptor
+from **every split**, both as a positive and as a donor. This conservative rule
+cannot establish cross-reactivity of a complete receptor.
+
+Suppose the user table contains a positive pair between receptor R and peptide P.
+The effect of a second record in a reference depends on its peptide and label.
+
+| Additional record for R | Distinct positive peptides | Effect on R |
+| --- | --- | --- |
+| P, different HLA, label `1` | 1 | Still eligible under this rule |
+| Q, label `0` or blank | 1 | Still eligible under this rule |
+| Q, label `1`, even without HLA | 2 | Excluded from all samples and donors |
+
+In all three cases R occurs in the reference, so it cannot enter either test set.
+Adding a reference can therefore change both the total number of positives and
+their distribution. The split targets use the eligible total after cleaning.
+
+### Conflicts, eligibility and duplicates
+
+Within the user table, opposite labels on the same normalized CDR3β, peptide
+and verified two-field HLA exclude the conflicting records from samples and
+donors. A user negative without a confirmed HLA conflicts with every positive
+HLA for that receptor–peptide pair. Distinct confirmed HLA alleles remain
+separate. A reference negative alone does not cancel a user positive.
+
+Both roles require a user positive with a valid receptor and peptide. The
+species, conflict and multi-target filters apply to both roles.
+
+| Requirement after normalization | Exported positive | Donor receptor |
+| --- | --- | --- |
+| CDR3β length | 10–20 residues | 10–20 residues |
+| Original peptide length | 9 residues | Any valid length |
+| Original HLA | Verified two-field HLA-A/B/C | May be missing or outside the target set |
+
+Eligible duplicate triplets contribute once. A donor supplies only its receptor,
+so a positive with a 10-residue peptide can donate without becoming an exported
+positive. A donor pool counts each normalized receptor once.
+
+## Splitting and negative sampling
+
+### Isolation rules
+
+Distances are Levenshtein edit counts. Each insertion, deletion or substitution
+costs one edit. A minimum distance of 2 excludes identical sequences and one-edit
+neighbours, including reference peptides one residue shorter or longer.
+
+| Comparison | CDR3β | Peptides |
+| --- | --- | --- |
+| Internal test vs. train | Distance ≥ 2 | Each internal peptide occurs in train |
+| External test vs. train | Distance ≥ 2 | Distance ≥ 2 |
+| External test vs. internal test | Distance ≥ 2 | Distance ≥ 2 because every internal peptide occurs in train |
+| Internal test vs. each reference | Distance ≥ 2 | Overlap allowed |
+| External test vs. each reference | Distance ≥ 2 | Distance ≥ 2 |
+| Train vs. each reference | Overlap allowed | Overlap allowed |
+
+These rules cover both output labels. Peptide comparisons ignore HLA. The
+following steps apply to the combined evidence from all references.
+
+1. **Group receptors.** Connect identical and one-edit neighbouring receptors,
+   including donor-only receptors. If A is adjacent to B and B to C, all three
+   stay together even when A and C differ by two edits. A reference match or
+   one-edit neighbour confines the whole group to training.
+2. **Choose external groups.** Keep neighbouring peptides on the same side of
+   the external boundary. Peptides linked through a shared receptor group also
+   move together. A reference hit on either axis blocks that entire unit from
+   external testing.
+3. **Choose internal groups.** Move eligible groups from training only while
+   at least one training example remains for every internal peptide.
+4. **Allocate remaining donors.** Assign donor-only groups within the same
+   isolation constraints, favouring the split where they cover the largest
+   donor shortage.
+
+The search targets 80% training, 10% internal and 10% external positives with
+seed 42. Each split needs at least one positive. For each peptide–HLA target
+with *k* positives, its split needs at least *k* distinct legal donor receptors.
+The search makes up to 64 attempts, using observed shortages to guide retries.
+No retry relaxes isolation. An exhausted search can miss a valid partition.
+
+### Generating presumed negatives
+
+For each positive, TCRkit retains its peptide and HLA and replaces its receptor with one
+from the same split. It excludes any known positive receptor for that peptide across all
+HLA values. User negatives are never copied. A donor may serve different peptide–HLA
+targets, but only once per target.
+
+TCRkit cycles through peptide–HLA targets. It first chooses among legal donors with the
+fewest uses in the split, including unused donors. For equal use counts, it ranks donors
+by their positive records across all inputs, then breaks ties with the fixed seed.
+
+| Preference | Positive evidence for the donor |
+| --- | --- |
+| Tier 1 | MHC class II only |
+| Tier 2 | MHC class I only, with every two-field allele verified and different from the target HLA |
+| Tier 4 | All other eligible donors, including matching HLA, mixed classes or unknown class |
+
+The CSV workflow skips Tier 3 because it has no antigen-category input.
+These preferences may let a model exploit MHC class or allele differences.
+The 1:1 ratio is an evaluation convention and does not estimate binding prevalence.
 
 ## HLA sequence mapping
-
-Pass the allele column to `--hla`. Input sequence columns are ignored. TCRkit does
-not infer an allele from a pseudo-sequence. If a reference only has sequences, omit
-its `--hla` and its comparable receptors and peptides still constrain the splits.
 
 | Output | Meaning |
 | --- | --- |
@@ -100,80 +268,24 @@ an environment with the dependencies available. A complete installation works
 with read-only resources. An incomplete installation needs network and write
 access to restore missing files. See the [database terms](https://www.ebi.ac.uk/ipd/imgt/hla/download/).
 
-## Normalization and filtering
+## Reading the results
 
-- **CDR3β**. TCRkit removes whitespace, uppercases and requires standard amino acids.
-  A valid sequence beginning with C is kept, including `CASSLGQETQYV`. Otherwise it adds
-  C and F, so `ASSLGQETQF` becomes `CASSLGQETQFF`. A trimmed sequence already starting
-  with C can miss padding, and a complete sequence beginning with another residue can
-  receive extra residues. Either error can affect matching. The printed padding fraction
-  uses all nonblank rows in that file as its denominator.
-- **Epitope**. TCRkit accepts standard amino acids in upper or lower case. Mixed case is
-  excluded because it can encode modifications.
-- **HLA**. TCRkit uses mhcgnomes to parse each distinct name in the selected
-  user and reference columns. The original value and parsed resolution are
-  retained in memory. For example, `A0201`, `HLA-A*0201`, `A*2:1`, `A:02:01` and
-  `HLA-A*02:01:01:01` share the two-field key `HLA-A*02:01`. Only unambiguous
-  human HLA-A, B or C targets verified at two fields in IPD-IMGT/HLA 3.66.0
-  qualify. Serotypes (`HLA-A2`), one-field names (`A*02`), expression suffixes,
-  G/P groups, mutants and multiple alternatives cannot supply a target.
-- **Evidence**. Before filtering, all comparable positive CDR3β–epitope pairs from all
-  inputs enter the exclusion set, even when HLA is missing. User records with conflicting
-  labels for the same normalized triplet are isolated. A user negative with unconfirmed
-  HLA conflicts with every positive HLA for that receptor and epitope. Duplicate eligible
-  triplets contribute once.
-- **Targets**. Positives require a 9-mer, a normalized CDR3β of 10–20 residues and a verified
-  two-field allele. Use human data. If a TCR species is supplied, accepted values include
-  `human`, `Homo sapiens` and `9606`. Missing species cannot establish human origin.
-  A receptor can still donate when its original peptide length or HLA is outside the
-  target criteria. Its normalized CDR3β must still be 10–20 residues long.
-- **Multiple peptides**. Before task filters and conflict checks, TCRkit counts distinct
-  positive peptides for each normalized CDR3β across your table and all references.
-  A second peptide excludes that CDR3β from both samples and donors, even if the second
-  record lacks HLA. A second HLA for the same peptide does not change the count.
-  This conservative filter cannot establish cross-reactivity of the complete receptor.
-  A row can match several filters, so the counts can overlap.
+### Terminal summary
 
-## Splitting and negative sampling
+For each file, `kept`, `padded` and `invalid` count CDR3β outcomes. The denominator
+of `padded_fraction` is all nonblank data rows. Separate reason counts can
+overlap. For example, a multi-target record can also have an invalid HLA.
+Subtracting all reason counts from the input size will double-count some rows.
 
-TCRkit groups identical CDR3β sequences and chains of one-edit neighbours, including
-donor-only receptors. A match or a one-edit neighbour in any reference confines the
-whole group to training. Insertions, deletions and substitutions each cost one edit.
-Every external epitope must be at least two Levenshtein edits from every training
-epitope and every comparable reference epitope, regardless of HLA or label. This
-excludes identical peptides and one-edit neighbours, including reference peptides
-one residue shorter or longer. One-edit neighbours among eligible user peptides
-stay on the same side of the external split. Internal epitopes must still occur
-exactly in training. If only one dimension of a reference row is comparable, the
-other dimension remains unknown.
+For each split, `share` is its fraction of all eligible positives.
+`epitopes` counts distinct peptides across HLA alleles. `singleton_epitopes`
+counts peptides with exactly one positive in that split. A warning appears
+when a share differs from its target by more than 5 percentage points or a
+test set has fewer than 100 positives. Warnings leave the split unchanged.
+The synthetic example triggers both test-size warnings because each test
+contains only two positives.
 
-The seed is 42. The search aims for 80% training, 10% internal and 10% external positives.
-Each split needs at least one positive and enough distinct legal donors for every
-peptide–HLA target. Whole groups and reference overlap can substantially reduce the
-external fraction. The terminal shows each split's share of all positives, its target,
-the number of distinct peptides and how many have just one positive (`singleton_epitopes`).
-Counts combine HLA variants of the same peptide. TCRkit warns when a share differs from
-its target by more than 5 percentage points or a test set has fewer than 100 positives.
-These warnings leave the split unchanged.
-
-For each positive, TCRkit retains its peptide and HLA and replaces its receptor with one
-from the same split. It excludes any known positive receptor for that peptide across all
-HLA values. User negatives are never copied. A donor may serve different peptide–HLA
-targets, but only once per target.
-
-TCRkit cycles through peptide–HLA targets. It first chooses among legal donors with the
-fewest uses in the split, including unused donors. For equal use counts, it ranks donors
-by their positive records across all inputs, then breaks ties with the fixed seed.
-
-| Preference | Positive evidence for the donor |
-| --- | --- |
-| Tier 1 | MHC class II only |
-| Tier 2 | MHC class I only, with every two-field allele verified and different from the target HLA |
-| Tier 4 | All other eligible donors, including matching HLA, mixed classes or unknown class |
-
-The numbering matches earlier reports. CSV inputs have no antigen category for Tier 3.
-These preferences may let a model exploit MHC class or allele differences.
-The 1:1 ratio is an evaluation convention and does not estimate binding prevalence.
+### CSV checks and row order
 
 Before publishing, TCRkit reads the staged CSVs and checks the labels, targets, donors,
 known positive exclusions and sequence isolation. Groups may contain similar receptors
@@ -184,6 +296,10 @@ rows to see which receptor replaced the original for the same peptide and HLA.
 For independent examples, enable row-level shuffling in the training loader. Shuffling
 whole pairs leaves the order inside each pair intact. For evaluation, keep predictions
 aligned with labels. Exclude row numbers and positions from model inputs in every split.
+
+To reuse a training CSV as a reference, specify
+`--cdr3b CDR3B --epitope Epitope --hla HLA --label Label`.
+Its `0` rows represent generated presumed negatives.
 
 ## Common errors
 

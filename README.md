@@ -1,89 +1,169 @@
 # TCRkit
 
-TCRkit builds three CSV datasets for training and evaluating TCR–pMHC binding predictors.
-It takes your labelled records and one or more reference training tables. Each reference
-constrains both test sets. Only your records supply examples and donor receptors.
+TCRkit builds training and test datasets for comparing TCR–pMHC binding predictors.
+
+Models can appear to generalize better when their training data contain the same
+or nearly identical receptors as the test set. TCRkit uses your labelled records
+to build a shared benchmark and checks both test sets against the training tables
+you supply for the models being compared.
+
+**Current scope** · Human HLA-A, HLA-B and HLA-C · 9-residue peptides · CDR3β lengths of 10–20 residues after normalization
+
+![Your CSV supplies examples and donors. Reference CSVs supply constraints and evidence. TCRkit splits, pairs and checks the data before writing three files.](assets/workflow.svg)
+
+## Highlights
+
+- **Multiple references.** Map different column names for each training table in one command.
+- **Sequence isolation.** Keep similar CDR3β sequences together, including negative donors.
+- **Two evaluation settings.** Test new receptors against familiar peptides or hold out peptides too.
+- **Matched pairs.** Keep the peptide and HLA fixed while excluding known positive receptor–peptide pairs from negative sampling.
+- **Reproducible output.** Use a fixed seed and recheck the exported rows before publishing.
+
+## Installation
+
+Clone the repository and choose one installation method.
+
+```bash
+git clone https://github.com/YFCT2003/TCRkit.git
+cd TCRkit
+```
+
+### Conda or Mamba
+
+The [environment file](environment.yml) installs Python 3.12, TCRkit and its development dependencies.
+You can replace `mamba` with `conda` in both commands.
+
+```bash
+mamba env create -f environment.yml
+mamba activate TCRkit
+```
+
+### pip
+
+In an activated environment with Python 3.11 or later, run the following from the repository root.
+
+```bash
+python -m pip install -e .
+```
+
+**First build.** TCRkit downloads missing IPD-IMGT/HLA files on demand into
+`resources/ipd_imgt_hla/3.66.0/`. The full set is about 53.5 MB. For machines without
+network access, see [offline deployment](USER_GUIDE.md#offline-deployment).
 
 ## Quick start
 
-From this checkout, install with Python 3.11 or later using `python -m pip install -e .`.
-Then run the following command in a directory where `output/` does not exist.
+Run this Bash example from the repository root using the [synthetic CSVs](examples/).
+**Column options belong to the file immediately before them.** Each `--ref` starts
+a new file and its own column mapping. On Windows, use the [PowerShell example](USER_GUIDE.md#powershell-example).
 
 ```bash
-tcrkit build my_data.csv \
-    --cdr3b cdr3b --epitope peptide --hla mhc --label label \
-    --ref model_a/train.csv \
-    --cdr3b CDR3 --epitope MT_pep --hla HLA_type --label Label \
-    --ref model_b/train.csv \
-    --cdr3b CDR3b --epitope epitope --hla HLA --label binder
+tcrkit build examples/user.csv \
+    --cdr3b cdr3b --epitope peptide --hla mhc --label label --species species \
+    --ref examples/reference_a.csv \
+    --cdr3b CDR3 --epitope Antigen --hla HLA --label Label \
+    --ref examples/reference_b.csv \
+    --cdr3b receptor --epitope epitope --hla allele --label binder
 ```
 
-For a single reference, omit the second `--ref` and its columns. Use `--out runs/experiment1` to choose
-a new destination. Existing files and directories are never overwritten.
-TCRkit reads the pinned [IPD-IMGT/HLA files](resources/ipd_imgt_hla/3.66.0.source.json)
-from `resources/ipd_imgt_hla/3.66.0/` in the checkout, regardless of the working
-directory. Missing files download there automatically. For offline deployment,
-copy that directory with the project or [build a wheel](USER_GUIDE.md#offline-deployment)
-with all seven files present.
+The example produces 16 training pairs, 2 internal test pairs and 2 external test pairs.
+Expect warnings about the small test sets. For another run, add `--out runs/demo2` to choose
+a new directory. TCRkit refuses to overwrite existing output.
 
 ## Input
 
-Supply UTF-8, comma-separated files with one header row. Specify the column names for each
-file immediately after its path. Matching is case-sensitive and ignores outer whitespace.
-The following example illustrates the user schema. A full build needs enough independent
-receptors and epitopes for three splits and their negative samples.
+Use UTF-8 CSV files with a header. Column names are case-sensitive.
 
-```csv
-cdr3b,peptide,mhc,label
-CASSLGQETQYV,GILGFVFTL,A*02:01,1
-ASSLGQETQY,NLVPMVATV,HLA-A02:01,1
-```
+| File | Required options | Optional options |
+| --- | --- | --- |
+| Your labelled data | `--cdr3b`, `--epitope`, `--hla`, `--label` | `--chain`, `--species` |
+| Each reference training table | `--cdr3b`, `--epitope` | `--hla`, `--label`, `--chain`, `--species` |
 
-- **User data** require all four columns. Use `1` for positives and `0` for negatives.
-  For a confirmed positive-only file, add a `label` column filled with `1`.
-- **Reference training data** require CDR3β and epitope. Include HLA and labels when available.
-  All comparable rows constrain the test sets regardless of their label.
-- **Optional fields** include `--chain COLUMN` and `--species COLUMN`. For mixed-species
-  data, select the TCR species column so non-human records are filtered out of the user
-  sample and donor pools. For mixed chains, supply the chain column.
-
-TCRkit uses [mhcgnomes](https://pypi.org/project/mhcgnomes/) to normalize the
-allele column selected by each `--hla`. For example, `A0201`, `A*2:1` and
-`HLA-A*02:01` all resolve to `HLA-A*02:01`. For mixed-species TCRs, also
-select the receptor species with `--species`.
-
-Only selected columns are read. Confirm the beta chain and label meanings before
-running. The [input guide](USER_GUIDE.md#input-columns) includes a PowerShell example.
-
-TCRkit combines positive evidence across all inputs. If a normalized CDR3β has positive
-records for two or more distinct peptides, it cannot appear as a sample or a donor.
-Different HLA alleles for the same peptide count as one peptide.
+Supply HLA **allele names** and use `1` for positive and `0` for negative.
+Include reference labels when available. For mixed data, select the TCR species
+and chain columns. See [input requirements](USER_GUIDE.md#input-columns).
 
 ## Output
 
-A successful build publishes exactly three files. Each has the header
-`Epitope,HLA,HLA_pseudo,HLA_full,CDR3B,Label`.
+```text
+output/
+├── train.csv
+├── internal_test.csv
+└── external_test.csv
+```
 
-Supply the allele name via `--hla`. TCRkit retains the two-field name in `HLA` and
-adds the 34-residue `HLA_pseudo` and the full heavy-chain precursor `HLA_full`
-(including its signal peptide). Both sequences are shared by each positive and its
-paired negative. See [HLA sequence mapping](USER_GUIDE.md#hla-sequence-mapping).
-
-| File | Epitope rule |
+| File | Purpose |
 | --- | --- |
-| `output/train.csv` | May overlap reference training data |
-| `output/internal_test.csv` | Present in this build's training set |
-| `output/external_test.csv` | At least two Levenshtein edits from every epitope in this build's training set and all supplied references |
+| `train.csv` | Training examples, which may overlap the references |
+| `internal_test.csv` | New receptors for peptides present in this build's training set |
+| `external_test.csv` | New receptors and peptides held out from training and all supplied references |
 
-Across splits, and between either test set and any reference, CDR3β sequences must be
-at least two Levenshtein edits apart. TCRkit checks both labels before publishing.
-These checks cover the comparable data you supplied. Undisclosed training records remain unknown.
+Each positive (`1`) is followed by a **presumed negative** (`0`) for the same peptide
+and HLA. Here is the first pair from the example's `external_test.csv`.
+Only the two HLA sequence columns are shortened for display.
 
-Each positive (`1`) is followed by its generated **presumed negative** (`0`) with the same
-peptide and two-field HLA. This order makes pairs easy to inspect. Exclude row indices
-from model inputs and shuffle individual training examples when sampling independently.
-A negative is a sampling assumption, without experimental confirmation.
-The [user guide](USER_GUIDE.md) covers normalization, filters, split sizes and common errors.
+```csv
+Epitope,HLA,HLA_pseudo,HLA_full,CDR3B,Label
+QLDGYAFIV,HLA-A*02:01,YFAMY…,MAVMA…,CASSMKGNEQYF,1
+QLDGYAFIV,HLA-A*02:01,YFAMY…,MAVMA…,CASSNADNEQYF,0
+```
+
+## Scope and limitations
+
+- Isolation covers comparable records in the supplied files. Undisclosed training data remain unknown.
+- The leading-C rule can misidentify trimmed CDR3β sequences. A β chain alone cannot establish full receptor specificity.
+- Generated negatives lack experimental confirmation. The 1:1 ratio does not estimate binding prevalence.
+- The target split is 80% / 10% / 10% with seed 42. Isolation and donor constraints can leave a much smaller external set.
+
+## Documentation
+
+The [user guide](USER_GUIDE.md) explains [filtering](USER_GUIDE.md#normalization-and-filtering),
+[split and donor rules](USER_GUIDE.md#splitting-and-negative-sampling),
+[HLA sequence mapping](USER_GUIDE.md#hla-sequence-mapping) and [common errors](USER_GUIDE.md#common-errors).
+
+## Project Structure
+
+```text
+TCRkit/
+├── assets/                # Workflow diagram
+├── examples/              # Runnable synthetic CSVs
+├── resources/             # HLA source list and downloaded reference files
+├── src/tcrkit/
+│   ├── __init__.py        # Package initializer
+│   ├── cli.py             # Command-line arguments
+│   ├── pipeline.py        # Build workflow and CSV export
+│   ├── readers.py         # CSV input and column mapping
+│   ├── identity.py        # Sequence and HLA normalization
+│   ├── hla_sequences.py   # HLA pseudo-sequence and full protein mapping
+│   ├── cleaning.py        # Filtering, label conflicts and deduplication
+│   ├── reference.py       # Reference sequences and known positive pairs
+│   ├── distance.py        # Levenshtein distance and neighbour search
+│   ├── split.py           # Receptor grouping and dataset splitting
+│   ├── negatives.py       # Donor selection and negative sampling
+│   ├── checks.py          # Independent checks before publication
+│   └── defaults.py        # Task settings and thresholds
+├── tests/                 # Automated tests
+├── environment.yml        # Conda environment
+├── pyproject.toml         # Package configuration and dependencies
+├── README.md
+├── USER_GUIDE.md
+└── LICENSE
+```
+
+## Development
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
+
+The real-data regressions skip when the local research datasets are absent.
+The bundled examples use synthetic labels and are intended for learning the CLI.
+
+## Citation and support
+
+If you use TCRkit in research, cite [the repository](https://github.com/YFCT2003/TCRkit)
+and record the release tag or commit you ran. For help, open a
+[GitHub issue](https://github.com/YFCT2003/TCRkit/issues) with a minimal synthetic example.
 
 ## License
 
