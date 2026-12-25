@@ -34,7 +34,7 @@ def test_project_download_then_offline_hit_from_another_directory(project_file, 
     assert readers.load_pinned_alleles() == {"A*02:01"}
     monkeypatch.chdir(project_file.parent)
     assert readers.load_pinned_alleles() == {"A*02:01"}
-    assert calls == [readers.URL]
+    assert calls == [(readers.BASE_URL + "Allelelist.txt")]
     assert project_file.read_bytes() == ALLELES
 
 
@@ -48,7 +48,8 @@ def test_download_failure_leaves_no_bad_resource(project_file, monkeypatch, fail
     monkeypatch.setattr(readers, "urlopen", download)
     with pytest.raises(InputError) as error:
         readers.load_pinned_alleles()
-    assert str(project_file) in str(error.value) and readers.URL in str(error.value)
+    assert str(project_file) in str(error.value)
+    assert readers.BASE_URL + "Allelelist.txt" in str(error.value)
     assert not project_file.exists()
 
 

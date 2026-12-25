@@ -7,7 +7,6 @@ from tcrkit.identity import (
     canon_cdr3,
     canon_epitope,
     canon_hla,
-    complete_hla_spelling,
     entity_id,
     load_alleles,
 )
@@ -91,23 +90,20 @@ def test_mixed_case_is_not_de_modified_into_the_plain_peptide():
 
 
 @pytest.mark.parametrize(
-    "raw, repair",
+    "raw, canonical",
     [
-        ("HLA-A02:01", "inserted * separator"),
-        ("A*02:01", "added HLA- prefix"),
-        ("DQA1*01:02", "added HLA- prefix"),
-        ("HLA-A*02:01", ""),
+        ("HLA-A02:01", "HLA-A*02:01"),
+        ("A*02:01", "HLA-A*02:01"),
+        ("DQA1*01:02", "HLA-DQA1*01:02"),
+        ("HLA-A*02:01", "HLA-A*02:01"),
     ],
 )
-def test_incomplete_spellings_are_completed_deterministically_with_a_basis(raw, repair):
-    value, basis = complete_hla_spelling(raw)
-    assert value.startswith("HLA-") and "*" in value
-    assert basis == repair
+def test_normalized_spelling_preserves_locus(raw, canonical):
+    assert canon_hla(raw, ALLELES).canon == canonical
 
 
 def test_both_incomplete_spellings_resolve_to_the_same_allele():
     assert canon_hla("HLA-A02:01", ALLELES).two_field == canon_hla("A*02:01", ALLELES).two_field == "HLA-A*02:01"
-    assert canon_hla("HLA-A02:01", ALLELES).basis == "inserted * separator"
 
 
 @pytest.mark.parametrize("raw", [

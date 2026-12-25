@@ -44,7 +44,6 @@ class Hla:
     two_field: str   # verified classical class I allele, empty for ineligible targets
     mhc_class: str   # 'I' | 'II' | '' (unknown)
     reason: str      # '' when two_field is set
-    basis: str       # spelling repairs applied; '' when the source spelling was already canonical
     # Missing, ambiguous or unverified restrictions cannot rule out label conflicts
     # with a different HLA for the same receptor and peptide.
     confirmed: bool = False
@@ -88,47 +87,25 @@ def canon_epitope(raw: str) -> Epitope:
     return Epitope(seq, "")
 
 
-def _parse_spelling(raw: str) -> tuple[Hla, mhcgnomes.Allele | None]:
-    """Parse a single name without inferring an allele from a group or haplotype."""
+def _canon_one_hla(raw: str, alleles: frozenset[str]) -> Hla:
+    """Normalize one name and check the two-field allele independently."""
     spelling = "".join(raw.split()).upper()
     parsed = mhcgnomes.parse(spelling, raise_on_error=False, collapse_singleton_haplotypes=False)
     species = getattr(parsed, "species", None)
     if species is not None and species.mhc_prefix != "HLA":
-        return Hla("", "", "", "hla_non_human", ""), None
+        return Hla("", "", "", "hla_non_human")
     accepted_types = (mhcgnomes.Allele, mhcgnomes.Serotype, mhcgnomes.Supertype)
     if species is None or not isinstance(parsed, accepted_types):
-        return Hla("", "", "", "hla_unparsable", ""), None
+        return Hla("", "", "", "hla_unparsable")
 
     locus = parsed.gene_name
     mhc_class = "I" if locus in CLASS_I_LOCI else "II" if locus in CLASS_II_LOCI else ""
     value = parsed.to_string()
     if not isinstance(parsed, mhcgnomes.Allele):
-        return Hla(value, "", mhc_class, "hla_low_resolution", ""), None
+        return Hla(value, "", mhc_class, "hla_low_resolution")
     if parsed.mutations or parsed.gene.mutations:
-        return Hla("", "", "", "hla_unparsable", ""), None
+        return Hla("", "", "", "hla_unparsable")
 
-    # Describe spelling changes for the audit columns. Only mhcgnomes parses the name.
-    repairs = []
-    if not spelling.startswith("HLA-"):
-        repairs.append("added HLA- prefix")
-    if "*" not in spelling:
-        repairs.append("inserted * separator")
-    if spelling.removeprefix("HLA-").replace("*", "") != value.removeprefix("HLA-").replace("*", ""):
-        repairs.append("normalized by mhcgnomes")
-    return Hla(value, "", mhc_class, "", "; ".join(repairs)), parsed
-
-
-def complete_hla_spelling(raw: str) -> tuple[str, str]:
-    """Return the spelling and repairs without requiring a release lookup."""
-    hla, _ = _parse_spelling(raw)
-    return hla.canon, hla.basis
-
-
-def _canon_one_hla(raw: str, alleles: frozenset[str]) -> Hla:
-    hla, parsed = _parse_spelling(raw)
-    if parsed is None:
-        return hla
-    locus = parsed.gene_name
     fields = parsed.allele_fields
     two_field = f"{locus}*{fields[0]}:{fields[1]}" if len(fields) >= 2 else ""
     # Parsing establishes spelling only. Keep release validation independent.
@@ -145,10 +122,10 @@ def _canon_one_hla(raw: str, alleles: frozenset[str]) -> Hla:
     elif not confirmed:
         reason = "hla_allele_not_in_release"
     elif locus not in FINAL_POSITIVE_LOCI:
-        reason = "hla_class_ii" if hla.mhc_class == "II" else "hla_locus_unsupported"
+        reason = "hla_class_ii" if mhc_class == "II" else "hla_locus_unsupported"
     else:
-        return Hla(hla.canon, f"HLA-{two_field}", hla.mhc_class, "", hla.basis, True)
-    return Hla(hla.canon, "", hla.mhc_class, reason, hla.basis, confirmed)
+        return Hla(value, f"HLA-{two_field}", mhc_class, "", True)
+    return Hla(value, "", mhc_class, reason, confirmed)
 
 
 def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:
@@ -159,21 +136,20 @@ def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:
     supply historical aliases for renamed or deleted alleles.
     """
     if not "".join(raw.split()):
-        return Hla("", "", "", "hla_missing", "")
+        return Hla("", "", "", "hla_missing")
     parts = [p for p in re.split(r"[/,]", raw) if "".join(p.split())]
     if len(parts) == 1:
         return _canon_one_hla(parts[0], alleles)
 
     resolved = [_canon_one_hla(p, alleles) for p in parts]
     canon = "/".join(h.canon or "".join(p.split()).upper() for h, p in zip(resolved, parts))
-    basis = "; ".join(dict.fromkeys(h.basis for h in resolved if h.basis))
     classes = {h.mhc_class for h in resolved}
     if classes == {"II"}:
         # An alpha/beta pair is one restriction and reliable evidence of class II, even
         # though V1 defines no strict class II eligibility rules. Several class I
         # alleles instead are alternatives, i.e. an ambiguity, and never a known restriction.
-        return Hla(canon, "", "II", "hla_class_ii_pair", basis, all(h.confirmed for h in resolved))
-    return Hla(canon, "", "", "hla_ambiguous_multiple", basis)
+        return Hla(canon, "", "II", "hla_class_ii_pair", all(h.confirmed for h in resolved))
+    return Hla(canon, "", "", "hla_ambiguous_multiple")
 
 
 def load_alleles(allelelist: Path) -> frozenset[str]:

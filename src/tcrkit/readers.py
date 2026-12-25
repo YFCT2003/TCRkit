@@ -26,7 +26,6 @@ RESOURCE_ROOT = (_PACKAGE.parents[1] / "resources" if _PACKAGE.parent.name == "s
 RELEASE = "3.66.0"
 BASE_URL = ("https://raw.githubusercontent.com/ANHIG/IMGTHLA/"
             "b2055ea33ef464781b9e8ecab20b275b6704f878/")
-URL = BASE_URL + "Allelelist.txt"
 SHA256 = "1913c5f748e6d649017996686e135dc6ffedc53215d4da7efad8f9165f3d2f35"
 ALLELE_FILE = Path("ipd_imgt_hla") / RELEASE / "Allelelist.txt"
 

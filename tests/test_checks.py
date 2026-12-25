@@ -6,6 +6,7 @@ import pytest
 
 from tcrkit import checks, readers
 from tcrkit.cleaning import clean_user
+from tcrkit.reference import build_reference
 
 
 @pytest.fixture
@@ -36,7 +37,7 @@ def staged(tmp_path, monkeypatch, synthetic_hla):
             target = row.epitope_canon, row.hla_two_field, aa * 34, "M" + aa * 364
             writer.writerow((*target, row.cdr3_canon, 1))
             writer.writerow((*target, mine.iloc[i + 3].cdr3_canon, 0))
-    return out, clean_user(mine), refs, donors
+    return out, clean_user(mine, build_reference(mine, refs).binders), refs, donors
 
 
 def test_valid_files(staged):
