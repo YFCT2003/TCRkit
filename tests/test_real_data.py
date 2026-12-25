@@ -92,16 +92,8 @@ def sources():
 @pytest.mark.parametrize("refs", [(PISTE,), (EPI,), (PISTE, EPI)], ids=["PISTE", "epiTCR", "both"])
 def test_real_build(tmp_path, refs, sources):
     copies = [reference_copy(p, tmp_path) for p in refs]
-    # Reuse a verified local release for offline checkouts. A clean install
-    # uses the ordinary user cache or the automatic download.
-    release = Path("ipd_imgt_hla/3.66.0/Allelelist.txt")
-    local = ROOT / "resources" / release
-    if local.is_file():
-        resource = tmp_path / "resources" / release
-        resource.parent.mkdir(parents=True)
-        resource.write_bytes(local.read_bytes())
-    else:
-        resource = Path.home() / ".cache/tcrkit" / release
+    # The CLI runs outside the checkout and must find its own project resources.
+    resource = ROOT / "resources/ipd_imgt_hla/3.66.0/Allelelist.txt"
     cmd = [sys.executable, "-m", "tcrkit.cli", "build", USER, "--ref", *copies]
     run = subprocess.run(cmd, cwd=tmp_path, text=True, capture_output=True,
                          encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})

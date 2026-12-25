@@ -22,8 +22,18 @@ dev = ["hypothesis", "pytest"]
 [project.scripts]
 tcrkit = "tcrkit.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["tcrkit", "tcrkit._resources"]
+package-dir = {"" = "src", "tcrkit._resources" = "resources"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+"tcrkit._resources" = [
+    "ipd_imgt_hla/3.66.0.source.json",
+    "ipd_imgt_hla/3.66.0/Allelelist.txt",
+    "ipd_imgt_hla/3.66.0/msf/[ABC]_prot.msf",
+    "ipd_imgt_hla/3.66.0/fasta/[ABC]_nuc.fasta",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

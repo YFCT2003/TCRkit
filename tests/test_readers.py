@@ -1,6 +1,5 @@
 """Only synthetic CSVs and a small offline allele list are needed here."""
 import hashlib
-import runpy
 from io import BytesIO
 from pathlib import Path
 
@@ -15,14 +14,16 @@ ALLELES = b"# version: IPD-IMGT/HLA 3.66.0\nAlleleID,Allele\nHLA:1,A*02:01:01\n"
 
 
 @pytest.fixture
-def cache(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+def project_file(tmp_path, monkeypatch):
+    resources = tmp_path / "project" / "resources"
+    monkeypatch.setattr(readers, "RESOURCE_ROOT", resources)
     monkeypatch.setattr(readers, "SHA256", hashlib.sha256(ALLELES).hexdigest())
-    return tmp_path / ".cache" / "tcrkit" / readers.ALLELE_FILE
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: pytest.fail("unexpected home lookup")))
+    monkeypatch.chdir(tmp_path)
+    return resources / readers.ALLELE_FILE
 
 
-def test_cache_miss_then_offline_hit(cache, monkeypatch):
+def test_project_download_then_offline_hit_from_another_directory(project_file, monkeypatch):
     calls = []
 
     def download(url, timeout):
@@ -30,14 +31,15 @@ def test_cache_miss_then_offline_hit(cache, monkeypatch):
         return BytesIO(ALLELES)
 
     monkeypatch.setattr(readers, "urlopen", download)
-    for _ in range(2):
-        assert readers.load_pinned_alleles() == {"A*02:01"}
+    assert readers.load_pinned_alleles() == {"A*02:01"}
+    monkeypatch.chdir(project_file.parent)
+    assert readers.load_pinned_alleles() == {"A*02:01"}
     assert calls == [readers.URL]
-    assert cache.read_bytes() == ALLELES
+    assert project_file.read_bytes() == ALLELES
 
 
 @pytest.mark.parametrize("failure", [b"incomplete", OSError("offline")])
-def test_download_failure_leaves_no_bad_cache(cache, monkeypatch, failure):
+def test_download_failure_leaves_no_bad_resource(project_file, monkeypatch, failure):
     def download(url, timeout):
         if isinstance(failure, OSError):
             raise failure
@@ -46,41 +48,31 @@ def test_download_failure_leaves_no_bad_cache(cache, monkeypatch, failure):
     monkeypatch.setattr(readers, "urlopen", download)
     with pytest.raises(InputError) as error:
         readers.load_pinned_alleles()
-    assert str(cache) in str(error.value) and readers.URL in str(error.value)
-    assert not cache.exists()
+    assert str(project_file) in str(error.value) and readers.URL in str(error.value)
+    assert not project_file.exists()
 
 
-def test_corrupt_cache_is_rejected(cache):
-    cache.parent.mkdir(parents=True)
-    cache.write_bytes(ALLELES + b"truncated")
+def test_corrupt_project_file_is_rejected(project_file):
+    project_file.parent.mkdir(parents=True)
+    project_file.write_bytes(ALLELES + b"truncated")
     with pytest.raises(InputError, match="SHA-256"):
         readers.load_pinned_alleles()
 
 
-def test_existing_project_resource_does_not_require_network_or_cache(cache, monkeypatch):
-    path = Path("resources") / readers.ALLELE_FILE
-    path.parent.mkdir(parents=True)
-    path.write_bytes(ALLELES)
+def test_existing_project_resource_does_not_require_network_or_home(project_file, monkeypatch):
+    project_file.parent.mkdir(parents=True)
+    project_file.write_bytes(ALLELES)
     monkeypatch.setattr(readers, "urlopen", lambda *a, **kw: pytest.fail("unexpected download"))
     assert readers.load_pinned_alleles() == {"A*02:01"}
-    assert not cache.exists()
 
 
-def test_home_only_needed_for_cache(tmp_path, monkeypatch):
-    def no_home():
-        raise RuntimeError("no home directory")
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(Path, "home", staticmethod(no_home))
-    runpy.run_path(readers.__file__)
-    path = Path("resources") / readers.ALLELE_FILE
-    with pytest.raises(InputError, match="no home directory") as error:
-        readers.load_pinned_alleles()
-    assert str(path) in str(error.value)
-    path.parent.mkdir(parents=True)
-    path.write_bytes(ALLELES)
-    monkeypatch.setattr(readers, "SHA256", hashlib.sha256(ALLELES).hexdigest())
-    assert readers.load_pinned_alleles() == {"A*02:01"}
+@pytest.mark.parametrize("name", ["msf/A_prot.msf", "fasta/A_nuc.fasta"])
+def test_sequence_resources_share_project_directory(project_file, monkeypatch, name):
+    data = b"test reference file"
+    monkeypatch.setattr(readers, "urlopen", lambda *a, **kw: BytesIO(data))
+    path = readers.pinned_resource(Path(name), hashlib.sha256(data).hexdigest())
+    assert path == project_file.parent / name
+    assert path.read_bytes() == data
 
 
 @pytest.fixture

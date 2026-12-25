@@ -32,6 +32,26 @@ and `0` as negative input. Verify these meanings with the data provider before u
 A reference without recognized labels still constrains the tests but adds no known
 positive pairs. Supply all available positive labels to reduce false negatives.
 
+The [IPD-IMGT/HLA 3.66.0 file list](resources/ipd_imgt_hla/3.66.0.source.json)
+includes `Allelelist.txt`, plus `msf/{locus}_prot.msf` and `fasta/{locus}_nuc.fasta`
+for each required locus (A, B or C). TCRkit verifies each file by SHA-256.
+Missing files download into the same resource directory. The program never
+consults a per-user HLA cache.
+
+## Offline deployment
+
+For a source checkout or editable install, keep `resources/ipd_imgt_hla/3.66.0/`
+in the project root. The command finds it from the code location, so the working
+directory can be anywhere. Git ignores the raw data. A fresh clone has the
+source list and needs the original files copied or downloaded before offline use.
+
+To package the data, check that all seven original files are present, then run
+`python -m pip wheel --no-deps . -w dist` from the checkout. The wheel includes
+the files under `tcrkit/_resources/ipd_imgt_hla/3.66.0/`. Install the wheel into
+an environment with the dependencies available. A complete installation works
+with read-only resources. An incomplete installation needs network and write
+access to restore missing files. See the [database terms](https://www.ebi.ac.uk/ipd/imgt/hla/download/).
+
 ## Normalization and filtering
 
 - **CDR3β**. TCRkit removes whitespace, uppercases and requires standard amino acids.
@@ -45,9 +65,6 @@ positive pairs. Supply all available positive labels to reduce false negatives.
 - **HLA**. A unique classical HLA-A, B or C allele must resolve in IPD-IMGT/HLA 3.66.0
   at two fields. For example, `A02:01` and `HLA-A*02:01:01:01` both give `HLA-A*02:01`.
   One-field names such as `A*02` and ambiguous alternatives do not qualify.
-  The program first checks `resources/ipd_imgt_hla/3.66.0/Allelelist.txt` in the working
-  directory, then `~/.cache/tcrkit/ipd_imgt_hla/3.66.0/Allelelist.txt`.
-  A missing list is fetched automatically and verified by SHA-256.
 - **Evidence**. Before filtering, all comparable positive CDR3β–epitope pairs from all
   inputs enter the exclusion set, even when HLA is missing. User records with conflicting
   labels for the same normalized triplet are isolated. A user negative with unconfirmed
@@ -113,7 +130,7 @@ within a split. A random subdivision of training rows can therefore leak near ne
 | Missing or multiple columns | Compare the printed header with the alias table. Rename extra matches and confirm chain identity. |
 | Unknown label | Convert the source labels to 0 or 1 only after confirming their meaning. For positive-only user tables, add `Label=1` to every row. |
 | No comparable reference CDR3β or epitope | Check the chain, sequence alphabet and column choice. A wholly unusable axis stops the build. |
-| HLA download or digest failure | Check network and cache write access. Restore the exact file from the URL in the error if the cache is corrupt. |
+| HLA download or digest failure | Check network and resource directory write access. Restore any corrupt file from the URL in the error. |
 | No eligible positives | Check HLA resolution, peptide length, receptor length, species and conflicts. |
 | No external or internal candidates | Supply additional independent user receptors and new epitopes. Keep all relevant reference training files. |
 | Donor shortage or search limit | Supply more independent donors. A bounded search can miss a valid partition. |

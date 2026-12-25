@@ -13,9 +13,12 @@ Then run the following command in a directory where `output/` does not exist.
 tcrkit build my_data.csv --ref model_a/train.csv model_b/train.csv
 ```
 
-For a single reference, omit the second path. On first use TCRkit downloads and verifies
-the pinned [IPD-IMGT/HLA allele list](resources/ipd_imgt_hla/3.66.0.source.json)
-if it is absent from the local cache. No configuration or manual resource setup is required.
+For a single reference, omit the second path.
+TCRkit reads the pinned [IPD-IMGT/HLA files](resources/ipd_imgt_hla/3.66.0.source.json)
+from `resources/ipd_imgt_hla/3.66.0/` in the checkout, regardless of the working
+directory. Missing files download there automatically. For offline deployment,
+copy that directory with the project or [build a wheel](USER_GUIDE.md#offline-deployment)
+with all seven files present.
 
 ## Input
 
@@ -62,5 +65,8 @@ The [user guide](USER_GUIDE.md) covers normalization, filters, split sizes and c
 
 ## License
 
-[MIT](LICENSE). HLA data comes from [IPD-IMGT/HLA](https://github.com/ANHIG/IMGTHLA)
-under its own license.
+TCRkit code is [MIT licensed](LICENSE). The original HLA reference files are
+© IPD-IMGT/HLA Database, release 3.66.0, distributed under the
+[Creative Commons Attribution-NoDerivs license](https://www.ebi.ac.uk/ipd/imgt/hla/download/).
+[Source files](https://github.com/ANHIG/IMGTHLA/tree/b2055ea33ef464781b9e8ecab20b275b6704f878)
+are included unchanged when available at build time.

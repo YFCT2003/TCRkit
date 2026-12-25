@@ -17,9 +17,15 @@ from tcrkit import identity
 from tcrkit.cleaning import normalize
 
 # The release and digest are pinned together in resources/ipd_imgt_hla/3.66.0.source.json.
+# Editable installs use the checkout even when the CLI runs in another directory.
+# Wheels carry the same files in tcrkit/_resources.
+_PACKAGE = Path(__file__).resolve().parent
+RESOURCE_ROOT = (_PACKAGE.parents[1] / "resources" if _PACKAGE.parent.name == "src"
+                 else _PACKAGE / "_resources")
 RELEASE = "3.66.0"
-URL = ("https://raw.githubusercontent.com/ANHIG/IMGTHLA/"
-       "b2055ea33ef464781b9e8ecab20b275b6704f878/Allelelist.txt")
+BASE_URL = ("https://raw.githubusercontent.com/ANHIG/IMGTHLA/"
+            "b2055ea33ef464781b9e8ecab20b275b6704f878/")
+URL = BASE_URL + "Allelelist.txt"
 SHA256 = "1913c5f748e6d649017996686e135dc6ffedc53215d4da7efad8f9165f3d2f35"
 ALLELE_FILE = Path("ipd_imgt_hla") / RELEASE / "Allelelist.txt"
 
@@ -28,41 +34,44 @@ class InputError(Exception):
     """An input CSV or the pinned HLA resource cannot be used."""
 
 
-def _verified_alleles(path: Path) -> frozenset[str]:
-    with path.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    if digest != SHA256:
-        raise ValueError("SHA-256 mismatch")
-    return identity.load_alleles(path)
-
-
-def load_pinned_alleles() -> frozenset[str]:
-    """Reuse the project resource or user cache. Only publish verified downloads."""
-    path = Path("resources") / ALLELE_FILE
+def pinned_resource(name: Path, digest: str) -> Path:
+    """Read and restore verified files in the project resource directory."""
+    relative = ALLELE_FILE.parent / name
+    url = BASE_URL + name.as_posix()
+    path = RESOURCE_ROOT / relative
     try:
         if path.is_file():
-            return _verified_alleles(path)
-        path = Path.home() / ".cache" / "tcrkit" / ALLELE_FILE
-        if path.is_file():
-            return _verified_alleles(path)
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    raise ValueError("SHA-256 mismatch")
+            return path
         path.parent.mkdir(parents=True, exist_ok=True)
-        with urlopen(URL, timeout=30) as response:
+        with urlopen(url, timeout=30) as response:
             data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("SHA-256 mismatch")
         tmp = NamedTemporaryFile(dir=path.parent, delete=False)
         pending = Path(tmp.name)
         try:
             with tmp:
                 tmp.write(data)
-            alleles = _verified_alleles(pending)
             pending.replace(path)
-            return alleles
         finally:
             pending.unlink(missing_ok=True)
+        return path
     except (OSError, HTTPException, ValueError, RuntimeError) as exc:
         raise InputError(
             f"IPD-IMGT/HLA {RELEASE} at {path}: {exc}. Check network and write access, "
-            f"or restore {path} from {URL} (SHA-256 {SHA256})."
+            f"or restore {path} from {url} (SHA-256 {digest})."
         ) from exc
+
+
+def load_pinned_alleles() -> frozenset[str]:
+    path = pinned_resource(Path(ALLELE_FILE.name), SHA256)
+    try:
+        return identity.load_alleles(path)
+    except (OSError, ValueError) as exc:
+        raise InputError(f"Cannot read IPD-IMGT/HLA allele list at {path}: {exc}") from exc
 
 
 ALIASES = {
