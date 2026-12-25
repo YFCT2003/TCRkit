@@ -7,6 +7,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+import mhcgnomes
+
 STANDARD_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")  # the 20 standard L-amino acids
 
 BETA_CHAINS = {"TRB", "B", "BETA", "TCRB", "\u0392"}
@@ -19,11 +21,6 @@ CLASS_II_LOCI = frozenset(
      "DPA1", "DPA2", "DPB1", "DPB2", "DMA", "DMB", "DOA", "DOB"}
 )
 FINAL_POSITIVE_LOCI = frozenset({"A", "B", "C"})
-_LOCI_BY_LENGTH = sorted(CLASS_I_LOCI | CLASS_II_LOCI, key=len, reverse=True)
-
-# Mouse MHC nomenclature, recognised only to report it as such instead of as unparsable.
-_NON_HUMAN_MHC = re.compile(r"^(H-?2|RT1|BOLA|SLA|MAMU|PATR|GOGO)[-*]", re.IGNORECASE)
-_ALLELE = re.compile(r"^HLA-(?P<locus>[A-Z]+[0-9]?)\*(?P<fields>[0-9]+(?::[0-9]+)*)(?P<suffix>[A-Z])?$")
 _GROUP_SUFFIX = frozenset("PG")        # P / G group designations
 _EXPRESSION_SUFFIX = frozenset("NQLSCA")  # not normally expressed
 
@@ -91,56 +88,67 @@ def canon_epitope(raw: str) -> Epitope:
     return Epitope(seq, "")
 
 
-def complete_hla_spelling(raw: str) -> tuple[str, str]:
-    """Repair the two incomplete HLA spellings found in real sources: a missing `HLA-`
-    prefix and a missing `*` separator. Both repairs are syntactic and the locus
-    is matched against the known locus list, so neither invents resolution; the returned
-    basis records what was changed. Validation against the pinned release happens after.
-    """
-    value = "".join(raw.split()).upper()
+def _parse_spelling(raw: str) -> tuple[Hla, mhcgnomes.Allele | None]:
+    """Parse a single name without inferring an allele from a group or haplotype."""
+    spelling = "".join(raw.split()).upper()
+    parsed = mhcgnomes.parse(spelling, raise_on_error=False, collapse_singleton_haplotypes=False)
+    species = getattr(parsed, "species", None)
+    if species is not None and species.mhc_prefix != "HLA":
+        return Hla("", "", "", "hla_non_human", ""), None
+    accepted_types = (mhcgnomes.Allele, mhcgnomes.Serotype, mhcgnomes.Supertype)
+    if species is None or not isinstance(parsed, accepted_types):
+        return Hla("", "", "", "hla_unparsable", ""), None
+
+    locus = parsed.gene_name
+    mhc_class = "I" if locus in CLASS_I_LOCI else "II" if locus in CLASS_II_LOCI else ""
+    value = parsed.to_string()
+    if not isinstance(parsed, mhcgnomes.Allele):
+        return Hla(value, "", mhc_class, "hla_low_resolution", ""), None
+    if parsed.mutations or parsed.gene.mutations:
+        return Hla("", "", "", "hla_unparsable", ""), None
+
+    # Describe spelling changes for the audit columns. Only mhcgnomes parses the name.
     repairs = []
-    if not value.startswith("HLA-") and any(
-        value.startswith(locus) and value[len(locus):len(locus) + 1] in {"*", *"0123456789"}
-        for locus in _LOCI_BY_LENGTH
-    ):
-        value = f"HLA-{value}"
+    if not spelling.startswith("HLA-"):
         repairs.append("added HLA- prefix")
-    if value.startswith("HLA-") and "*" not in value:
-        body = value[4:]
-        for locus in _LOCI_BY_LENGTH:
-            if body.startswith(locus) and body[len(locus):len(locus) + 1].isdigit():
-                value = f"HLA-{locus}*{body[len(locus):]}"
-                repairs.append("inserted * separator")
-                break
-    return value, "; ".join(repairs)
+    if "*" not in spelling:
+        repairs.append("inserted * separator")
+    if spelling.removeprefix("HLA-").replace("*", "") != value.removeprefix("HLA-").replace("*", ""):
+        repairs.append("normalized by mhcgnomes")
+    return Hla(value, "", mhc_class, "", "; ".join(repairs)), parsed
+
+
+def complete_hla_spelling(raw: str) -> tuple[str, str]:
+    """Return the spelling and repairs without requiring a release lookup."""
+    hla, _ = _parse_spelling(raw)
+    return hla.canon, hla.basis
 
 
 def _canon_one_hla(raw: str, alleles: frozenset[str]) -> Hla:
-    value, basis = complete_hla_spelling(raw)
-    m = _ALLELE.match(value)
-    if m is None:
-        reason = "hla_non_human" if _NON_HUMAN_MHC.match(raw.strip()) else "hla_unparsable"
-        return Hla("", "", "", reason, basis)
-
-    locus, fields, suffix = m["locus"], m["fields"].split(":"), m["suffix"] or ""
-    mhc_class = "I" if locus in CLASS_I_LOCI else "II" if locus in CLASS_II_LOCI else ""
-    # Check identity at every locus, including those ineligible as targets.
+    hla, parsed = _parse_spelling(raw)
+    if parsed is None:
+        return hla
+    locus = parsed.gene_name
+    fields = parsed.allele_fields
     two_field = f"{locus}*{fields[0]}:{fields[1]}" if len(fields) >= 2 else ""
-    confirmed = not suffix and two_field in alleles
-
-    if suffix in _GROUP_SUFFIX:
+    # Parsing establishes spelling only. Keep release validation independent.
+    numeric = all(field.isdigit() for field in fields)
+    confirmed = numeric and not parsed.annotations and two_field in alleles
+    if _GROUP_SUFFIX.intersection(parsed.annotations):
         reason = "hla_group_designation"
-    elif suffix in _EXPRESSION_SUFFIX:
+    elif _EXPRESSION_SUFFIX.intersection(parsed.annotations):
         reason = "hla_abnormal_expression"
+    elif parsed.annotations or not numeric:
+        reason = "hla_unparsable"
     elif not two_field:
         reason = "hla_low_resolution"
     elif not confirmed:
         reason = "hla_allele_not_in_release"
     elif locus not in FINAL_POSITIVE_LOCI:
-        reason = "hla_class_ii" if mhc_class == "II" else "hla_locus_unsupported"
+        reason = "hla_class_ii" if hla.mhc_class == "II" else "hla_locus_unsupported"
     else:
-        return Hla(value, f"HLA-{two_field}", mhc_class, "", basis, True)
-    return Hla(value, "", mhc_class, reason, basis, confirmed)
+        return Hla(hla.canon, f"HLA-{two_field}", hla.mhc_class, "", hla.basis, True)
+    return Hla(hla.canon, "", hla.mhc_class, reason, hla.basis, confirmed)
 
 
 def canon_hla(raw: str, alleles: frozenset[str]) -> Hla:

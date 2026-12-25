@@ -203,7 +203,9 @@ def test_hla_examples_on_user_and_two_references(inputs, monkeypatch):
     monkeypatch.setattr(readers, "load_pinned_alleles", lambda: alleles)
     raw = ["A*02:01", "A02:01", "HLA-A02:01", "HLA-A*02:01", "HLA-A*02:01:01:01",
            "HLA-B*07:02:01", "C*07:01", "A*02", "", "A*02:01/B*07:02", "A*99:99"]
+    raw += ["A0201", "HLA-B*0702", "C*7:1", "HLA-A:02:01", "H-2-Db"]
     expected = ["HLA-A*02:01"] * 5 + ["HLA-B*07:02", "HLA-C*07:01"] + [""] * 4
+    expected += ["HLA-A*02:01", "HLA-B*07:02", "HLA-C*07:01", "HLA-A*02:01", ""]
     for path, field in [(user, "HLA"), (ref, "mhc_allele"), (other, "HLA_type")]:
         path.write_text(f"cdr3b,Epitope,{field},Label\n" + "".join(
             f"ASSLGQETQY,GILGFVFTL,{h},1\n" for h in raw), encoding="utf-8")

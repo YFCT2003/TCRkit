@@ -110,6 +110,39 @@ def test_both_incomplete_spellings_resolve_to_the_same_allele():
     assert canon_hla("HLA-A02:01", ALLELES).basis == "inserted * separator"
 
 
+@pytest.mark.parametrize("raw", [
+    "A0201", "A*0201", "HLA-A0201", "HLA-A*0201", "A:02:01",
+    "hla-a:02:01", "A*2:1", "HLA-A*02:1", " a*02 : 01 ",
+])
+def test_alternate_hla_spellings(raw):
+    h = canon_hla(raw, ALLELES)
+    assert h.canon == h.two_field == "HLA-A*02:01"
+    assert h.confirmed and h.reason == ""
+
+
+def test_compact_high_resolution_and_three_digit_fields_are_preserved():
+    h = canon_hla("A02010101", ALLELES)
+    assert (h.canon, h.two_field) == ("HLA-A*02:01:01:01", "HLA-A*02:01")
+    assert canon_hla("A*02:101", {"A*02:101"}).two_field == "HLA-A*02:101"
+
+
+@pytest.mark.parametrize("raw", [
+    "A2", "A*02", "A0201/B0702", "A0201,B0702", "A*02:01(K66A)",
+    "Mamu-A*02:01", "A*02:01Z", "A*0201N", "A*0201P", "A*02:01:XX",
+    "A*08:01", "A*02:15", "A*02:01;B*07:02", "A*02:01+ B*07:02",
+    "HLA", "H2", "DR", "MHC-I", "HLA-A", "HLA-DQ2.5", "A02",
+])
+def test_no_implicit_alleles_for_unresolved_or_modified_names(raw):
+    h = canon_hla(raw, ALLELES)
+    assert not h.two_field and not h.confirmed and h.reason
+
+
+def test_nonhuman_haplotype_and_compact_class_ii_do_not_become_targets():
+    assert canon_hla("H-2-IAb", ALLELES).reason == "hla_non_human"
+    h = canon_hla("DRB1*1101", ALLELES)
+    assert (h.reason, h.mhc_class, h.confirmed) == ("hla_class_ii", "II", True)
+
+
 def test_two_field_class_i_allele_is_final_positive_eligible():
     h = canon_hla("HLA-B*07:02", ALLELES)
     assert (h.two_field, h.mhc_class, h.reason) == ("HLA-B*07:02", "I", "")

@@ -18,7 +18,8 @@ pytestmark = pytest.mark.usefixtures("synthetic_hla")
 USER_COLUMNS = ["--cdr3b", "cdr3b", "--epitope", "peptide", "--hla", "mhc", "--label", "label"]
 
 
-def test_build_two_train_files_to_three_csvs(tmp_path, monkeypatch):
+@pytest.mark.parametrize("allele", ["A*02:01", "HLA-A*0201", "A*2:1"])
+def test_build_two_train_files_to_three_csvs(tmp_path, monkeypatch, allele):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(readers, "load_pinned_alleles", lambda: frozenset({"A*02:01"}))
     # Train and internal share GILGFVFTL. External can take NLVPMVATV.
@@ -26,7 +27,7 @@ def test_build_two_train_files_to_three_csvs(tmp_path, monkeypatch):
     rows = ["cdr3b,peptide,mhc,label"]
     for peptide, letters in [("GILGFVFTL", "AW"), ("NLVPMVATV", "Y"),
                              ("KLGGALQAKK", "QKH")]:
-        rows.extend(f"CASS{aa * 8}F,{peptide},A*02:01,1" for aa in letters)
+        rows.extend(f"CASS{aa * 8}F,{peptide},{allele},1" for aa in letters)
     (tmp_path / "my_data.csv").write_text("\n".join(rows), encoding="utf-8")
     for folder, text in [
         ("a", "CDR3_beta,MT_pep\nCASSWQWQWQFF,SLYNTVATL\n"),
@@ -47,7 +48,8 @@ def test_build_two_train_files_to_three_csvs(tmp_path, monkeypatch):
         with path.open(encoding="utf-8", newline="") as stream:
             reader = csv.DictReader(stream)
             assert reader.fieldnames == ["Epitope", "HLA", "HLA_pseudo", "HLA_full", "CDR3B", "Label"]
-            assert {row["Label"] for row in reader} == {"0", "1"}
+            assert {(row["HLA"], row["Label"]) for row in reader} == {
+                ("HLA-A*02:01", "0"), ("HLA-A*02:01", "1")}
 
 
 def receptor(letter):

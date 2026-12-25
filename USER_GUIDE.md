@@ -110,9 +110,13 @@ access to restore missing files. See the [database terms](https://www.ebi.ac.uk/
   uses all nonblank rows in that file as its denominator.
 - **Epitope**. TCRkit accepts standard amino acids in upper or lower case. Mixed case is
   excluded because it can encode modifications.
-- **HLA**. A unique classical HLA-A, B or C allele must resolve in IPD-IMGT/HLA 3.66.0
-  at two fields. For example, `A02:01` and `HLA-A*02:01:01:01` both give `HLA-A*02:01`.
-  One-field names such as `A*02` and ambiguous alternatives do not qualify.
+- **HLA**. TCRkit uses mhcgnomes to parse each distinct name in the selected
+  user and reference columns. The original value and parsed resolution are
+  retained in memory. For example, `A0201`, `HLA-A*0201`, `A*2:1`, `A:02:01` and
+  `HLA-A*02:01:01:01` share the two-field key `HLA-A*02:01`. Only unambiguous
+  human HLA-A, B or C targets verified at two fields in IPD-IMGT/HLA 3.66.0
+  qualify. Serotypes (`HLA-A2`), one-field names (`A*02`), expression suffixes,
+  G/P groups, mutants and multiple alternatives cannot supply a target.
 - **Evidence**. Before filtering, all comparable positive CDR3β–epitope pairs from all
   inputs enter the exclusion set, even when HLA is missing. User records with conflicting
   labels for the same normalized triplet are isolated. A user negative with unconfirmed

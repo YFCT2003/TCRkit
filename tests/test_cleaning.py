@@ -65,7 +65,21 @@ def test_same_two_field_hla_deduplicates_without_losing_resolution(tmp_path):
         assert table[f"{prefix}_rejections"].iloc[1] == ("duplicate_triplet",)
 
 
+def test_hla_normalization_keeps_tcr_species_and_mhc_species_separate(tmp_path):
+    table = clean(tmp_path,
+                  "CASSLGQETQYF,GILGFVFTL,A0201,1,,mouse",
+                  "CASSWWWWWWF,GILGFVFTL,H-2-Db,1,,human",
+                  "CASSRRRRRRF,GILGFVFTL,HLA-A*0201,1,,human",
+                  "CASSRRRRRRF,GILGFVFTL,A*2:1,1,,human")
+    assert table["hla_two_field"].tolist() == ["HLA-A*02:01", "", "HLA-A*02:01", "HLA-A*02:01"]
+    assert table["final_positive_eligible"].tolist() == [False, False, True, False]
+    assert table["as_donor_eligible"].tolist() == [False, True, True, False]
+    assert table["reliable_positive"].all()
+
+
 @pytest.mark.parametrize("negative,isolated", [
+    ("A0201", [True, True, False]),
+    ("B*7:2", [False, True, True]),
     ("HLA-A*02:01:01:01", [True, True, False]),
     ("B*07:02", [False, True, True]),
     ("", [True, True, True]),

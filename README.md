@@ -47,6 +47,11 @@ ASSLGQETQY,NLVPMVATV,HLA-A02:01,1
   data, select the TCR species column so non-human records are filtered out of the user
   sample and donor pools. For mixed chains, supply the chain column.
 
+TCRkit uses [mhcgnomes](https://pypi.org/project/mhcgnomes/) to normalize the
+allele column selected by each `--hla`. For example, `A0201`, `A*2:1` and
+`HLA-A*02:01` all resolve to `HLA-A*02:01`. For mixed-species TCRs, also
+select the receptor species with `--species`.
+
 Only selected columns are read. Confirm the beta chain and label meanings before
 running. The [input guide](USER_GUIDE.md#input-columns) includes a PowerShell example.
 
