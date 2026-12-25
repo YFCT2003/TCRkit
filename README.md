@@ -14,7 +14,7 @@ you supply for the models being compared.
 ## Highlights
 
 - **Multiple references.** Map different column names for each training table in one command.
-- **Sequence isolation.** Keep similar CDR3β sequences together, including negative donors.
+- **Sequence isolation.** Keep every test CDR3β at least two Levenshtein edits from the other splits and all references, including negative donors.
 - **Two evaluation settings.** Test new receptors against familiar peptides or hold out peptides too.
 - **Matched pairs.** Keep the peptide and HLA fixed while excluding known positive receptor–peptide pairs from negative sampling.
 - **Reproducible output.** Use a fixed seed and recheck the exported rows before publishing.
@@ -82,6 +82,12 @@ Supply HLA **allele names** and use `1` for positive and `0` for negative.
 Include reference labels when available. For mixed data, select the TCR species
 and chain columns. See [input requirements](USER_GUIDE.md#input-columns).
 
+TCRkit [normalizes and filters](USER_GUIDE.md#normalization-and-filtering) your records before splitting.
+
+- **CDR3β padding.** A valid sequence that does not start with C gains a leading C and a trailing F.
+- **Multi-target receptors.** A CDR3β with positive records for two or more peptides across all inputs is excluded from every output file.
+- **Your negatives.** Rows labelled `0` help detect conflicting labels but are never exported. TCRkit generates every output negative.
+
 ## Output
 
 ```text
@@ -95,7 +101,10 @@ output/
 | --- | --- |
 | `train.csv` | Training examples, which may overlap the references |
 | `internal_test.csv` | New receptors for peptides present in this build's training set |
-| `external_test.csv` | New receptors and peptides held out from training and all supplied references |
+| `external_test.csv` | New receptors and new peptides |
+
+New means at least two Levenshtein edits from every corresponding sequence in this build's
+training set and all supplied references. One edit is an insertion, deletion or substitution.
 
 Each positive (`1`) is followed by a **presumed negative** (`0`) for the same peptide
 and HLA. Here is the first pair from the example's `external_test.csv`.
@@ -107,10 +116,13 @@ QLDGYAFIV,HLA-A*02:01,YFAMY…,MAVMA…,CASSMKGNEQYF,1
 QLDGYAFIV,HLA-A*02:01,YFAMY…,MAVMA…,CASSNADNEQYF,0
 ```
 
+Labels alternate between `1` and `0`. Shuffle individual rows for training and never use
+row position as a model input.
+
 ## Scope and limitations
 
 - Isolation covers comparable records in the supplied files. Undisclosed training data remain unknown.
-- The leading-C rule can misidentify trimmed CDR3β sequences. A β chain alone cannot establish full receptor specificity.
+- The CDR3β padding rule can misidentify trimmed or complete sequences. A β chain alone cannot establish full receptor specificity.
 - Generated negatives lack experimental confirmation. The 1:1 ratio does not estimate binding prevalence.
 - The target split is 80% / 10% / 10% with seed 42. Isolation and donor constraints can leave a much smaller external set.
 
