@@ -8,7 +8,7 @@ from pathlib import Path
 
 from tcrkit.checks import CheckError
 from tcrkit.pipeline import build_csv, explain_infeasible
-from tcrkit.readers import InputError
+from tcrkit.readers import CsvInput, InputError, print_message
 from tcrkit.split import Infeasible
 
 EXIT_INPUT_ERROR = 4
@@ -21,28 +21,61 @@ class _Parser(argparse.ArgumentParser):
         self.exit(EXIT_INPUT_ERROR, f"{self.prog}: error: {message}\n")
 
 
+def _source(filename: str) -> CsvInput:
+    return CsvInput(Path(filename), {})
+
+
+class _Column(argparse.Action):
+    """Bind a column to the most recently opened file, in argument order."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        source = namespace.ref[-1] if namespace.ref else namespace.data
+        if source is None:
+            parser.error(f"place USER.csv before {option_string}")
+        if self.dest in source.columns or not values.strip():
+            raise InputError(f"{source.path}: specify one nonempty {option_string} column.")
+        source.columns[self.dest] = values.strip()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _Parser(prog="tcrkit", description="Prepare TCR-HLA-epitope datasets.")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
-    build = sub.add_parser("build", help="build three checked CSV files in output/")
-    build.add_argument("data", type=Path, metavar="USER.csv", help="labelled user records")
-    build.add_argument("--ref", type=Path, nargs="+", action="extend", required=True,
-                       metavar="TRAIN.csv", help="one or more reference training files")
-    args = parser.parse_args(argv)
+    build = sub.add_parser(
+        "build", help="build three checked CSV files", allow_abbrev=False,
+        usage=("%(prog)s USER.csv --cdr3b COL --epitope COL --hla COL --label COL "
+               "[--chain COL] [--species COL] --ref TRAIN.csv --cdr3b COL --epitope COL "
+               "[--hla COL] [--label COL] [--chain COL] [--species COL] [--ref ...] [--out DIR]"),
+        description="Column options apply to the preceding file. Start each reference with --ref.",
+    )
+    build.add_argument("data", type=_source, metavar="USER.csv", help="labelled user records")
+    build.add_argument("--ref", type=_source, action="append", required=True,
+                       metavar="TRAIN.csv", help="start one reference with its own columns")
+    for flag, meaning in (
+        ("cdr3b", "confirmed beta-chain CDR3 (required for every file)"),
+        ("epitope", "epitope (required for every file)"),
+        ("hla", "HLA allele (required for user data)"),
+        ("label", "binding label, 1 or 0 (required for user data)"),
+        ("chain", "chain identifier (optional)"),
+        ("species", "TCR species (optional)"),
+    ):
+        build.add_argument(f"--{flag}", action=_Column, metavar="COL", help=meaning)
+    build.add_argument("--out", type=Path, default=Path("output"), metavar="DIR",
+                       help="new output directory (default: output/). Never overwrites.")
     try:
-        build_csv(args.data, args.ref)
+        args = parser.parse_args(argv)
+        build_csv(args.data, args.ref, output=args.out)
     except InputError as exc:
-        print(f"tcrkit build: {exc}", file=sys.stderr)
+        print_message(f"tcrkit build: {exc}", sys.stderr)
         return EXIT_INPUT_ERROR
     except Infeasible as exc:
-        print(f"tcrkit build: {args.data}: {explain_infeasible(exc)}", file=sys.stderr)
+        print_message(f"tcrkit build: {args.data.path}: {explain_infeasible(exc)}", sys.stderr)
         return 2
     except KeyError as exc:
-        print(f"tcrkit build: {args.data}: missing required build index entry {exc}. "
+        print(f"tcrkit build: {args.data.path}: missing required build index entry {exc}. "
               "Output not published. Report this internal error.", file=sys.stderr)
         return 3
     except (CheckError, OSError, csv.Error, UnicodeError, RuntimeError) as exc:
-        print(f"tcrkit build: {args.data}: output not published: {exc}", file=sys.stderr)
+        print_message(f"tcrkit build: {args.data.path}: output not published: {exc}", sys.stderr)
         return 3
     return 0
 

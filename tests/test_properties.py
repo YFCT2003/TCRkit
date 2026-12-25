@@ -29,16 +29,18 @@ def test_random_csv_builds(letters, n):
             f"{c},{e},A*02:01,1\n" for c, e in sorted(targets | donors)), encoding="utf-8")
         Path("ref.csv").write_text("cdr3b,peptide,label\nCASSWWKKYYTTF,KLGGALQAK,0\n",
                                    encoding="utf-8")
-        assert main(["build", "user.csv", "--ref", "ref.csv"]) == 0
+        assert main(["build", "user.csv", "--cdr3b", "cdr3b", "--epitope", "peptide",
+                     "--hla", "mhc", "--label", "label", "--ref", "ref.csv",
+                     "--cdr3b", "cdr3b", "--epitope", "peptide", "--label", "label"]) == 0
         seen, receptors, positives = set(), [], set()
         for split in SPLITS:
             with Path(f"output/{split}.csv").open(encoding="utf-8") as stream:
                 rows = list(csv.DictReader(stream))
             assert rows
             counts = {"0": Counter(), "1": Counter()}
-            receptors.append({row["CDR3beta"] for row in rows})
+            receptors.append({row["CDR3B"] for row in rows})
             for row in rows:
-                c, e, h, y = (row[k] for k in ("CDR3beta", "Epitope", "HLA", "Label"))
+                c, e, h, y = (row[k] for k in ("CDR3B", "Epitope", "HLA", "Label"))
                 assert (c, e, h) not in seen
                 seen.add((c, e, h))
                 counts[y][e, h] += 1

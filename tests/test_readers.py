@@ -8,7 +8,7 @@ import pytest
 from tcrkit import readers
 from tcrkit.cli import main
 from tcrkit.identity import canon_cdr3, canon_hla
-from tcrkit.readers import InputError
+from tcrkit.readers import CsvInput, InputError
 
 ALLELES = b"# version: IPD-IMGT/HLA 3.66.0\nAlleleID,Allele\nHLA:1,A*02:01:01\n"
 
@@ -87,13 +87,20 @@ def inputs(tmp_path, monkeypatch):
     return user, ref
 
 
+USER = dict(cdr3b="cdr3b", epitope="peptide", hla="mhc", label="label")
+REF = dict(cdr3b="CDR3beta", epitope="Epitope")
+USER_ARGS = ["--cdr3b", "cdr3b", "--epitope", "peptide", "--hla", "mhc", "--label", "label"]
+
+
 def test_same_filename_independent_mapping_optional_fields_and_partial_rows(inputs, capsys):
     user, ref = inputs
     other = ref.parent / "other" / ref.name
     other.parent.mkdir()
     other.write_text("CDR3alpha, TRB-CDR3 ,MT_pep,HLA_type,binding\n"
                      "AAA,ASSLGQETQF,,A02:01,0\nCCC,*,GILGFVFTL,,\n", encoding="utf-8-sig")
-    mine, (first, second) = readers.read_inputs(user, [ref, other])
+    mine, (first, second) = readers.read_inputs(CsvInput(user, USER), [
+        CsvInput(ref, REF), CsvInput(other, dict(cdr3b="TRB-CDR3", epitope="MT_pep",
+                                                hla="HLA_type", label="binding"))])
     assert mine["hla_two_field"].tolist() == ["HLA-A*02:01"]
     assert first["source_label"].tolist() == first["source_hla"].tolist() == [""]
     assert not first["reliable_positive"].any()
@@ -109,27 +116,23 @@ def test_same_filename_independent_mapping_optional_fields_and_partial_rows(inpu
 
 
 @pytest.mark.parametrize("header,row,issue", [
-    ("CDR3alpha,Epitope,HLA,Label", "CAS,GIL,A,1", "CDR3beta"),
-    ("CDR3,Epitope,HLA,Label", "CAS,GIL,A,1", "chain"),
-    ("CDR3,chain,Epitope,HLA,Label", "CAS,TRA,GIL,A,1", "TRB"),
-    ("CDR3,chain,cdr3b,peptide,HLA,Label", "CAS,TRB,CAT,GIL,A,1", "multiple"),
-    ("cdr3b,CDR3beta,Epitope,HLA,Label", "CAS,CAS,GIL,A,1", "CDR3beta"),
-    ("cdr3b,Epitope,Epitope,HLA,Label", "CAS,GIL,GIL,A,1", "Epitope"),
-    ("cdr3b,peptide,mhc,HLA,Label", "CAS,GIL,A,A,1", "HLA"),
-    ("cdr3b,peptide,HLA", "CAS,GIL,A", "Label=1"),
-    ("cdr3b,peptide,Label", "CAS,GIL,1", "missing HLA"),
-    ("cdr3b,peptide,HLA,Label", "CAS,GIL,A,?", "?"),
-    ("cdr3b,peptide,HLA,Label", "CAS,GIL,A,", "Label"),
-    ("cdr3b,peptide,HLA,Label", "CAS,GIL,A,1,0", "fields"),
-    ("cdr3b,peptide_length,HLA,Label", "CAS,9,A,1", "Epitope"),
+    ("cdr3a,peptide,mhc,label", "CAS,GIL,A,1", "--cdr3b"),
+    ("CDR3b,peptide,mhc,label", "CAS,GIL,A,1", "capitalization"),
+    ("cdr3b,peptide, peptide ,mhc,label", "CAS,GIL,GIL,A,1", "duplicate"),
+    ("cdr3b,peptide,mhc", "CAS,GIL,A", "Label=1"),
+    ("cdr3b,peptide,label", "CAS,GIL,1", "--hla"),
+    ("cdr3b,peptide,mhc,label", "CAS,GIL,A,?", "?"),
+    ("cdr3b,peptide,mhc,label", "CAS,GIL,A,", "Label"),
+    ("cdr3b,peptide,mhc,label", "CAS,GIL,A,1,0", "fields"),
+    ("cdr3b,peptide_length,mhc,label", "CAS,9,A,1", "--epitope"),
 ])
 def test_invalid_csv_explains_file_header_and_fix(inputs, header, row, issue):
     user, ref = inputs
     user.write_text(f"{header}\n{row}\n", encoding="utf-8")
     with pytest.raises(InputError) as error:
-        readers.read_inputs(user, [ref])
+        readers.read_inputs(CsvInput(user, USER), [CsvInput(ref, REF)])
     message = str(error.value)
-    assert str(user) in message and issue in message and "CDR3beta" in message
+    assert str(user) in message and issue in message
     assert all(name in message for name in header.split(","))
 
 
@@ -137,7 +140,8 @@ def test_generic_cdr3_only_used_on_explicit_beta_rows(inputs):
     user, ref = inputs
     ref.write_text("CDR3,chain,Epitope\nASSL,TRB,GIL\nASSM,TRA,AAA\nASSD,,DDD\n",
                    encoding="utf-8")
-    _, (table,) = readers.read_inputs(user, [ref])
+    _, (table,) = readers.read_inputs(CsvInput(user, USER), [
+        CsvInput(ref, dict(cdr3b="CDR3", chain="chain", epitope="Epitope"))])
     assert table["cdr3_canon"].tolist() == ["CASSLF", "", ""]
     assert table["epitope_canon"].tolist() == ["GIL", "AAA", "DDD"]
 
@@ -146,7 +150,8 @@ def test_reference_labels_are_optional_per_row_without_losing_sequences(inputs):
     user, ref = inputs
     ref.write_text("CDR3β,peptide,binding\nASSL,GIL,1\nASSM,AAA,0\nASSD,DDD,\n",
                    encoding="utf-8")
-    _, (table,) = readers.read_inputs(user, [ref])
+    _, (table,) = readers.read_inputs(CsvInput(user, USER), [
+        CsvInput(ref, dict(cdr3b="CDR3β", epitope="peptide", label="binding"))])
     assert table["reliable_positive"].tolist() == [True, False, False]
     assert table["cdr3_canon"].tolist() == ["CASSLF", "CASSMF", "CASSDF"]
     assert table["epitope_canon"].tolist() == ["GIL", "AAA", "DDD"]
@@ -154,10 +159,11 @@ def test_reference_labels_are_optional_per_row_without_losing_sequences(inputs):
 
 
 @pytest.mark.parametrize("header", ["Label", "binding", "binder", " Bin-der "])
-def test_reference_label_aliases_are_equivalent(inputs, header):
+def test_explicit_reference_label_names(inputs, header):
     user, ref = inputs
     ref.write_text(f"cdr3b,peptide,{header}\nCAS,GIL,1\nCAT,AAA,0\n", encoding="utf-8")
-    _, (table,) = readers.read_inputs(user, [ref])
+    _, (table,) = readers.read_inputs(CsvInput(user, USER), [
+        CsvInput(ref, dict(cdr3b="cdr3b", epitope="peptide", label=header.strip()))])
     assert table["source_label"].tolist() == ["1", "0"]
     assert table["reliable_positive"].tolist() == [True, False]
 
@@ -167,23 +173,27 @@ def test_reference_without_usable_labels_warns_and_preserves_sequences(inputs, c
     user, ref = inputs
     values = {"": "", ",response,study": ",1,X", ",Label": ","}
     ref.write_text(f"cdr3b,peptide{tail}\nCAS,GIL{values[tail]}\n", encoding="utf-8")
-    _, (table,) = readers.read_inputs(user, [ref])
+    cols = dict(cdr3b="cdr3b", epitope="peptide")
+    if tail == ",Label":
+        cols["label"] = "Label"
+    _, (table,) = readers.read_inputs(CsvInput(user, USER), [CsvInput(ref, cols)])
     assert table.loc[0, "cdr3_canon"] == "CAS" and not table.loc[0, "reliable_positive"]
     log = capsys.readouterr()
     message = log.out + log.err
-    assert "warning" in message.lower() and str(ref) in message and "Label" in message
+    assert "warning" in message.lower() and str(ref) in message and "label" in message.lower()
     assert "known positive" in message
     if "response" in tail:
         assert "response" in message and "study" in message
 
 
-@pytest.mark.parametrize("header,row", [("Label,binder", "1,0"), ("binder", "maybe")])
+@pytest.mark.parametrize("header,row", [("binder,binder", "1,0"), ("binder", "maybe")])
 def test_reference_binder_ambiguity_is_an_input_error(inputs, header, row):
     user, ref = inputs
     ref.write_text(f"cdr3b,peptide,{header}\nCAS,GIL,{row}\n", encoding="utf-8")
     with pytest.raises(InputError) as exc:
-        readers.read_inputs(user, [ref])
-    assert all(s in str(exc.value) for s in (str(ref), "binder", "Label", "rename"))
+        readers.read_inputs(CsvInput(user, USER), [
+            CsvInput(ref, dict(cdr3b="cdr3b", epitope="peptide", label="binder"))])
+    assert all(s in str(exc.value) for s in (str(ref), "binder", "Header"))
 
 
 def test_hla_examples_on_user_and_two_references(inputs, monkeypatch):
@@ -197,7 +207,12 @@ def test_hla_examples_on_user_and_two_references(inputs, monkeypatch):
     for path, field in [(user, "HLA"), (ref, "mhc_allele"), (other, "HLA_type")]:
         path.write_text(f"cdr3b,Epitope,{field},Label\n" + "".join(
             f"ASSLGQETQY,GILGFVFTL,{h},1\n" for h in raw), encoding="utf-8")
-    mine, refs = readers.read_inputs(user, [ref, other])
+
+    def source(path, hla):
+        return CsvInput(path, dict(cdr3b="cdr3b", epitope="Epitope", hla=hla, label="Label"))
+
+    mine, refs = readers.read_inputs(source(user, "HLA"),
+                                     [source(ref, "mhc_allele"), source(other, "HLA_type")])
     assert len(refs) == 2
     for table in (mine, *refs):
         assert table["source_hla"].tolist() == raw
@@ -214,7 +229,8 @@ def test_ignore_only_entirely_blank_rows(inputs):
     user.write_text("cdr3b,peptide,HLA,Label\n,,,\n  \nCASSLGQETQYF,GILGFVFTL,A*02:01,1\n"
                     '  , ,\t," "\n', encoding="utf-8")
     ref.write_text("cdr3b,peptide\n,\n  \nCASS,\n,GIL\n", encoding="utf-8")
-    mine, (table,) = readers.read_inputs(user, [ref])
+    mine, (table,) = readers.read_inputs(CsvInput(user, dict(USER, hla="HLA", label="Label")),
+                                         [CsvInput(ref, dict(cdr3b="cdr3b", epitope="peptide"))])
     assert mine["source_label"].tolist() == ["1"]
     assert table["cdr3_canon"].tolist() == ["CASS", ""]
     assert table["epitope_canon"].tolist() == ["", "GIL"]
@@ -222,7 +238,10 @@ def test_ignore_only_entirely_blank_rows(inputs):
 
 @pytest.mark.parametrize("args,issue", [
     ([], "--ref"),
-    (["--ref", "ref.csv", "--out", "out"], "--out"),
+    (["--ref", "a.csv", "b.csv"], "b.csv"),
+    (["--ref", "a.csv", "--cdr3beta", "cdr3b"], "--cdr3beta"),
+    (["--ref", "a.csv", "--cdr3", "cdr3b"], "--cdr3"),
+    (["--ref", "ref.csv", "--out"], "--out"),
     (["--ref", "ref.csv", "--resources", "local"], "--resources"),
 ])
 def test_csv_build_explains_each_invalid_option(capsys, args, issue):
@@ -238,7 +257,9 @@ def test_positive_filter_summary_excludes_negatives(inputs, capsys):
                     "CAS,GILGFVFTL,A*02:01,1,Homo_sapiens\n"
                     "CAT,GILGFVFTL,A*02:01,0,mouse\n"
                     "CASSLGQETQYF,GILGFVFTL,A*02:01,1,mouse\n", encoding="utf-8")
-    assert main(["build", str(user), "--ref", str(ref)]) == 2
+    assert main(["build", str(user), "--cdr3b", "cdr3b", "--epitope", "peptide",
+                 "--hla", "HLA", "--label", "Label", "--species", "species",
+                 "--ref", str(ref), "--cdr3b", "CDR3beta", "--epitope", "Epitope"]) == 2
     out = capsys.readouterr().out
     assert "label_not_reliable_positive" not in out
     assert "cdr3_length_out_of_task_range=1" in out
@@ -248,19 +269,22 @@ def test_positive_filter_summary_excludes_negatives(inputs, capsys):
 def test_no_valid_user_positive_reports_filter_and_does_not_publish(inputs, capsys):
     user, ref = inputs
     user.write_text("CDR3beta,peptide,mhc,Label\nCAS,GILGFVFTL,A02:01,1\n", encoding="utf-8")
-    assert main(["build", str(user), "--ref", str(ref)]) != 0
+    assert main(["build", str(user), "--cdr3b", "CDR3beta", "--epitope", "peptide",
+                 "--hla", "mhc", "--label", "Label", "--ref", str(ref),
+                 "--cdr3b", "CDR3beta", "--epitope", "Epitope"]) == 2
     log = capsys.readouterr()
     assert str(user) in log.err and "no eligible positives" in log.err
     assert "cdr3_length_out_of_task_range=1" in log.out
     assert not (user.parent / "output").exists()
 
 
-@pytest.mark.parametrize("row,issue", [("*,GIL,", "CDR3beta"), ("CASS,?,", "Epitope"),
+@pytest.mark.parametrize("row,issue", [("*,GIL,", "CDR3B"), ("CASS,?,", "Epitope"),
                                        ("", "rows"), ("CASS,GIL,maybe", "Label")])
 def test_unusable_reference_fails_at_cli(inputs, capsys, row, issue):
     user, ref = inputs
     ref.write_text(f"cdr3b,peptide,Label\n{row}\n", encoding="utf-8")
-    assert main(["build", str(user), "--ref", str(ref)]) == 4
+    assert main(["build", str(user), *USER_ARGS, "--ref", str(ref),
+                 "--cdr3b", "cdr3b", "--epitope", "peptide", "--label", "Label"]) == 4
     message = capsys.readouterr().err
     assert str(ref) in message and issue in message
     assert not (ref.parent / "output").exists()
@@ -278,7 +302,8 @@ def test_all_plan_examples_and_invalid_sequences_on_both_sides(inputs, capsys):
     for path in inputs:
         path.write_text(" cDr3_Beta ,Epitope,MHC.allele,Label\n" + "".join(
             f"{raw},GILGFVFTL,A*02:01,1\n" for raw, _ in examples), encoding="utf-8")
-    mine, (reference,) = readers.read_inputs(user, [ref])
+    cols = dict(cdr3b="cDr3_Beta", epitope="Epitope", hla="MHC.allele", label="Label")
+    mine, (reference,) = readers.read_inputs(CsvInput(user, cols), [CsvInput(ref, cols)])
     for frame in (mine, reference):
         assert frame["cdr3_canon"].tolist() == [expected for _, expected in examples]
         for value in frame["cdr3_canon"]:
@@ -298,41 +323,54 @@ def test_build_only_cli(capsys):
         main(["build", "--help"])
     help_text = capsys.readouterr().out
     assert "--ref" in help_text
-    for legacy in ("--config", "--resources", "--out"):
+    for option in ("--out", "--epitope", "--hla", "--cdr3b", "--label", "--chain", "--species"):
+        assert option in help_text
+    for legacy in ("--config", "--resources", "--cdr3beta"):
         assert legacy not in help_text
 
 
-@pytest.mark.parametrize("header,row,reason", [
-    ("CDR3,MT_pep,HLA_type,Label,HLA_sequence,peplen", "CASS,GIL,A02:01,1,AAA,3", "chain"),
-    ("CDR3b,epitope,HLA,MHC,binder", "CASS,GIL,A*02:01,AAA,0", "multiple"),
+def test_unselected_columns_are_ignored_even_for_standard_names(inputs, capsys):
+    user, ref = inputs
+    ref.write_text("CDR3B,Epitope,HLA,MHC,Label,binder\nCASS,GIL,A*02:01,AAAA,1,0\n",
+                   encoding="utf-8")
+    selection = dict(cdr3b="CDR3B", epitope="Epitope")
+    _, (first, second) = readers.read_inputs(CsvInput(user, USER), [
+        CsvInput(ref, selection), CsvInput(ref, dict(selection, hla="HLA", label="binder"))])
+    assert first.loc[0, "source_hla"] == first.loc[0, "source_label"] == ""
+    assert not first.loc[0, "reliable_positive"]
+    assert second.loc[0, "hla_two_field"] == "HLA-A*02:01"
+    assert second.loc[0, "source_label"] == "0"
+    assert "--label" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("beta,peptide,issue", [
+    ("CDR3alpha", "Epitope", "alpha"), ("CDR3α", "Epitope", "alpha"),
+    ("CDR3 alpha", "Epitope", "alpha"), ("CDR3B", "missing", "missing"),
+    ("CDR3B", "custom", "exactly one"), ("CDR3B", "CDR3B", "twice"),
 ])
-def test_ambiguous_reference_headers_need_clarification(inputs, header, row, reason):
-    _, ref = inputs
-    ref.write_text(f"{header}\n{row}\n", encoding="utf-8")
-    with pytest.raises(InputError, match=reason):
-        readers.read_csv(ref, reference=True)
+def test_invalid_cli_selection(inputs, capsys, beta, peptide, issue):
+    user, ref = inputs
+    ref.write_text("CDR3alpha,CDR3α,CDR3 alpha,CDR3B,Epitope,custom,custom\n"
+                   "CAA,CAA,CAA,CASS,GIL,A,A\n", encoding="utf-8")
+    assert main(["build", str(user), *USER_ARGS, "--ref", str(ref),
+                 "--cdr3b", beta, "--epitope", peptide]) == 4
+    message = capsys.readouterr().err
+    assert issue in message and str(ref) in message and "Header" in message
+    assert not Path("output").exists()
+
+
+def test_chain_option_scoped_to_reference(inputs, capsys):
+    user, ref = inputs
+    ref.write_text("CDR3,chain,Epitope\nCAS,TRA,GIL\n", encoding="utf-8")
+    assert main(["build", str(user), *USER_ARGS, "--ref", str(ref),
+                 "--cdr3b", "CDR3", "--epitope", "Epitope", "--chain", "chain"]) == 4
+    assert "TRB" in capsys.readouterr().err
 
 
 def test_padding_fraction_is_per_file(inputs, capsys):
     user, ref = inputs
     ref.write_text("cdr3b,epitope,binder\nASSL,GIL,1\n*,GIL,0\n", encoding="utf-8")
-    readers.read_inputs(user, [ref])
+    cols = dict(cdr3b="cdr3b", epitope="epitope", label="binder")
+    readers.read_inputs(CsvInput(user, USER), [CsvInput(ref, cols)])
     log = capsys.readouterr().out
     assert "padded_fraction=50.0000%" in log and "padded_fraction=0.0000%" in log
-
-
-@pytest.mark.parametrize("header,example", [
-    ("CDR3b,epitope,HLA,MHC,binder", "MHC_sequence"),
-    ("CDR3b,epitope,peptide", "extra_epitope"),
-    ("cdr3b,CDR3beta,epitope", "extra_cdr3b"),
-    ("CDR3,chain,cdr3b,epitope", "extra_cdr3b"),
-    ("cdr3b,epitope,Label,binder", "extra_label"),
-])
-def test_ambiguous_cli_reports_file_header_and_rename_example(inputs, capsys, header, example):
-    user, ref = inputs
-    ref.write_text(header + "\n", encoding="utf-8")
-    assert main(["build", str(user), "--ref", str(ref)]) == 4
-    message = capsys.readouterr().err
-    assert str(ref) in message and repr(header.split(",")) in message
-    assert example in message
-    assert not (ref.parent / "output").exists()

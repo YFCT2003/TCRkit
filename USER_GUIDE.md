@@ -1,36 +1,61 @@
 # TCRkit user guide
 
 Use the [build command](README.md#quick-start) with your labelled table and the training
-tables of the models you want to compare. File names and directories can be arbitrary.
-Keep the originals and clarify ambiguous column names in copies.
+tables of the models you want to compare. TCRkit reads the originals without editing them.
+The default destination is `output/`. Use `--out runs/combined` to choose a new directory.
+Missing parent directories are created. The destination itself must not already exist.
 
 ## Input columns
 
-Use one UTF-8 CSV header. Matching ignores case, whitespace, underscores, dots and hyphens.
-Aliases match the entire name. A file may supply one column per field.
+Use a UTF-8 CSV with one header row. Put the user file first, followed by its
+column options. Each `--ref` starts a new group for exactly one file. Specify
+its columns before the next `--ref`. No names are inferred or inherited, even
+when two files share a basename or use the output schema.
 
-| Field | Accepted headers | User | Reference |
+| Option | Selects | User | Each reference |
 | --- | --- | --- | --- |
-| CDR3β | `CDR3beta`, `CDR3β`, `cdr3b`, `CDR3_beta`, `TRB_CDR3` | Required | Required |
-| Epitope | `Epitope`, `peptide`, `MT_pep` | Required | Required |
-| HLA allele | `HLA`, `mhc`, `HLA_type`, `mhc_allele` | Required column | Optional |
-| Label | `Label`, `binding`, `binder` | Required, 0 or 1 | Optional, 0, 1 or blank |
-| Chain | `chain`, `tcr_chain` | Optional for explicit β headers | Same |
-| TCR species | `species`, `TCR_SPECIES` | Optional | Optional |
+| `--cdr3b` | Confirmed CDR3β sequence | Required | Required |
+| `--epitope` | Peptide sequence | Required | Required |
+| `--hla` | HLA allele name | Required | Optional |
+| `--label` | Binding label | Required, 0 or 1 | Optional, 0, 1 or blank |
+| `--chain` | Chain identifier | Optional | Optional |
+| `--species` | TCR species | Optional | Optional |
 
-A generic `CDR3` needs a chain column. Only rows marked `TRB`, `B`, `BETA`, `TCRB`
-or `β` supply comparable receptors through this column. A separate α column is ignored.
-When an explicit β header is present, a conflicting chain value still disqualifies that receptor.
+Use the exact header spelling and capitalization. TCRkit trims leading and
+trailing whitespace. Quote names containing spaces. Each selected header must
+occur once and each column can serve only one field. Rename duplicate headers
+in a copy if needed. Check the mappings printed for every file.
 
-For example, a training table headed `CDR3,MT_pep,HLA_type,Label,HLA_sequence,peplen`
-does not identify the chain. If the source confirms β, rename just `CDR3` to `CDR3beta`.
-In a table headed `CDR3b,epitope,HLA,MHC,binder`, check which column contains allele names.
-When `MHC` contains amino acid sequences, rename it to `MHC_sequence` and keep `HLA`.
+### PowerShell example
 
-Check the column mappings printed for every file. TCRkit treats `1` as positive evidence
-and `0` as negative input. Verify these meanings with the data provider before use.
-A reference without recognized labels still constrains the tests but adds no known
-positive pairs. Supply all available positive labels to reduce false negatives.
+```powershell
+tcrkit build example_data/self_model/training.csv `
+    --cdr3b cdr3b --epitope peptide --hla mhc --label label --species TCR_SPECIES `
+    --ref example_data/PISTE/train_data.csv `
+    --cdr3b CDR3 --epitope MT_pep --hla HLA_type --label Label `
+    --ref example_data/epiTCR/train.csv `
+    --cdr3b CDR3b --epitope epitope --hla HLA --label binder `
+    --out runs/combined
+```
+
+Replace these local example paths and headers with your own. This example uses
+`TCR_SPECIES` to exclude non-human user samples and donors. Without `--species`,
+no species filter is applied. Use human-only user data in that case.
+
+- **CDR3β**. Use `--cdr3b CDR3` only if the source confirms beta chains or you
+  supply a chain column with `--chain`. For a generic `CDR3` with a selected
+  chain column, only rows marked `TRB`, `B`, `BETA`, `TCRB` or `β` supply
+  receptors. A conflicting chain value also disqualifies an explicit beta sequence.
+- **HLA**. Select the allele column. In the second reference above, `HLA` contains
+  allele names and `MHC` contains sequences. Only the selected `HLA` column is used.
+  The receptor species is a separate attribute. Select it with `--species` when
+  your data include TCRs from multiple species, even if every MHC is human.
+- **Labels**. Confirm that `1` means positive and `0` means negative. A reference
+  with no `--label` or only blank labels still constrains both tests, but contributes
+  no known positive pairs. TCRkit prints a warning. Provide all available labels.
+
+The three output files use `Epitope,HLA,CDR3B,Label`. To read a file with this
+header, specify `--cdr3b CDR3B --epitope Epitope --hla HLA --label Label`.
 
 The [IPD-IMGT/HLA 3.66.0 file list](resources/ipd_imgt_hla/3.66.0.source.json)
 includes `Allelelist.txt`, plus `msf/{locus}_prot.msf` and `fasta/{locus}_nuc.fasta`
@@ -127,14 +152,14 @@ within a split. A random subdivision of training rows can therefore leak near ne
 
 | Message or symptom | What to check |
 | --- | --- |
-| Missing or multiple columns | Compare the printed header with the alias table. Rename extra matches and confirm chain identity. |
+| Missing or multiple columns | Check the printed header. Specify each required option once per file. Check spelling, case and duplicate headers. |
 | Unknown label | Convert the source labels to 0 or 1 only after confirming their meaning. For positive-only user tables, add `Label=1` to every row. |
 | No comparable reference CDR3β or epitope | Check the chain, sequence alphabet and column choice. A wholly unusable axis stops the build. |
 | HLA download or digest failure | Check network and resource directory write access. Restore any corrupt file from the URL in the error. |
 | No eligible positives | Check HLA resolution, peptide length, receptor length, species and conflicts. |
 | No external or internal candidates | Supply additional independent user receptors and new epitopes. Keep all relevant reference training files. |
 | Donor shortage or search limit | Supply more independent donors. A bounded search can miss a valid partition. |
-| Output already exists | Move the old directory aside or run from another directory. |
+| Output already exists | Choose a new directory with `--out`. |
 
 Exit code 0 means success. Code 2 means a constraint failed or the search exhausted its
 attempts. Code 3 indicates an internal, verification or publication error. Code 4

@@ -2,14 +2,16 @@
 import pytest
 
 from tcrkit.cleaning import clean_user, normalize
-from tcrkit.readers import read_csv
+from tcrkit.readers import CsvInput, read_csv
 
 
 def clean(tmp_path, *rows):
     path = tmp_path / "samples.csv"
     path.write_text("CDR3beta,Epitope,HLA,Label,chain,tcr_species\n" + "\n".join(rows),
                     encoding="utf-8")
-    return clean_user(normalize(read_csv(path), frozenset({"A*02:01", "B*07:02"})))
+    source = CsvInput(path, dict(cdr3b="CDR3beta", epitope="Epitope", hla="HLA", label="Label",
+                                 chain="chain", species="tcr_species"))
+    return clean_user(normalize(read_csv(source), frozenset({"A*02:01", "B*07:02"})))
 
 
 def test_length_filter_uses_canonical_sequence_and_invalid_rows_are_never_donors(tmp_path):

@@ -79,7 +79,7 @@ def _read_split(path: Path, pool: set[str], known: set[tuple[str, str]],
     low, high = defaults.CDR3_LENGTH_RANGE
     with path.open(encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream, strict=True)
-        if next(reader, None) != ["Epitope", "HLA", "CDR3beta", "Label"]:
+        if next(reader, None) != ["Epitope", "HLA", "CDR3B", "Label"]:
             raise CheckError(f"{path.name}: invalid header")
         for line, row in enumerate(reader, 2):
             where = f"{path.name} line {line}"
@@ -87,7 +87,7 @@ def _read_split(path: Path, pool: set[str], known: set[tuple[str, str]],
                 raise CheckError(f"{where}: expected four fields and Label 0 or 1")
             epitope, hla, cdr3, label = row
             if not low <= len(cdr3) <= high or len(epitope) != defaults.EPITOPE_LENGTH:
-                raise CheckError(f"{where}: CDR3beta or epitope length outside task range")
+                raise CheckError(f"{where}: CDR3B or epitope length outside task range")
             if not cdr3.startswith("C") or set(cdr3 + epitope) - STANDARD_AA:
                 raise CheckError(f"{where}: invalid or unnormalized sequence")
             triplet = (epitope, hla, cdr3)
@@ -162,7 +162,7 @@ def check_csvs(directory: Path, user: pd.DataFrame, references: list[pd.DataFram
     for left, right in combinations(defaults.SPLITS, 2):
         hits = _forbidden_pairs(receptors[left], receptors[right], kc)
         if hits:
-            raise CheckError(f"CDR3beta overlap between {left} and {right}: {hits[0]}")
+            raise CheckError(f"CDR3B overlap between {left} and {right}: {hits[0]}")
     hits, peptides = reference_overlaps(receptors, epitopes["external_test"], references,
                                         k_cdr3=kc, k_epitope=ke)
     if hits or peptides:

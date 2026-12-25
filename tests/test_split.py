@@ -43,7 +43,12 @@ def mini(tmp_path, monkeypatch):
 
 
 def planned(mini):
-    mine, refs = readers.read_inputs(mini / "user.csv", [mini / "ref.csv"])
+    mine, refs = readers.read_inputs(
+        readers.CsvInput(mini / "user.csv", dict(cdr3b="cdr3b", epitope="peptide",
+                                                  hla="mhc", label="label")),
+        [readers.CsvInput(mini / "ref.csv", dict(cdr3b="CDR3beta", epitope="Epitope",
+                                                 hla="HLA", label="Label"))],
+    )
     index = build_reference(mine, refs)
     return plan_csv_split(clean_user(mine, index.binders), index)
 

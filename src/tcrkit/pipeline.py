@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import sys
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +11,7 @@ from tcrkit import defaults
 from tcrkit.checks import check_csvs
 from tcrkit.cleaning import clean_user
 from tcrkit.negatives import sample_csv_negatives
-from tcrkit.readers import InputError, read_inputs
+from tcrkit.readers import CsvInput, InputError, print_message, read_inputs
 from tcrkit.reference import build_reference
 from tcrkit.split import Infeasible, plan_csv_split
 
@@ -53,16 +54,15 @@ def _paired_rows(positives, replacements):
 def _write_csv(path, rows):
     with path.open("x", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(("Epitope", "HLA", "CDR3beta", "Label"))
+        writer.writerow(("Epitope", "HLA", "CDR3B", "Label"))
         writer.writerows(rows)
 
 
-def build_csv(data: Path, refs: list[Path]) -> None:
-    output = Path("output")
+def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("output")) -> None:
     if output.exists() or output.is_symlink():
-        raise InputError("output already exists. Move it aside or build in a new directory.")
+        raise InputError(f"{output} already exists. Choose a new directory with --out.")
     user, references = read_inputs(data, refs)
-    print("CDR3beta uses the leading C heuristic. Trimmed sequences starting with C "
+    print("CDR3B uses the leading C heuristic. Trimmed sequences starting with C "
           "may miss padding and complete non-C sequences may receive extra C/F.")
     index = build_reference(user, references)
     cleaned = clean_user(user, index.binders)
@@ -71,10 +71,10 @@ def build_csv(data: Path, refs: list[Path]) -> None:
     positives = cleaned["final_positive_eligible"].sum()
     low, high = defaults.CDR3_LENGTH_RANGE
     input_negatives = int(user["source_label"].eq("0").sum())
-    print(f"{data}: human MHC-I, {defaults.EPITOPE_LENGTH}-mer, CDR3beta length {low}-{high}, "
-          f"positives={positives}, input_negatives_excluded={input_negatives}, "
-          f"references={len(references)}",
-          *(f"{key}={n}" for key, n in reasons.items()))
+    summary = (f"{data.path}: human MHC-I, {defaults.EPITOPE_LENGTH}-mer, CDR3B length {low}-{high}, "
+               f"positives={positives}, input_negatives_excluded={input_negatives}, "
+               f"references={len(references)}")
+    print_message(summary + "".join(f" {key}={n}" for key, n in reasons.items()), sys.stdout)
     if not positives:
         raise Infeasible("no_positives", {"summary": "no eligible positives. Check the filter "
                          "counts above and provide Label=1 rows with valid HLA-A/B/C alleles."})
@@ -83,6 +83,7 @@ def build_csv(data: Path, refs: list[Path]) -> None:
     replacements = sample_csv_negatives(plan, index.binders, user, references)
 
     # A same-filesystem directory rename publishes all three files in one step.
+    output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent, prefix=".tcrkit-") as work:
         staged = Path(work) / "output"
         staged.mkdir()
@@ -94,6 +95,7 @@ def build_csv(data: Path, refs: list[Path]) -> None:
 
     print("Independent checks passed for supplied comparable data. "
           "Label=0 denotes generated presumed negatives.")
+    print_message(f"Output: {output}", sys.stdout)
     for split, count in counts.items():
         print(f"{split}: positives={count} negatives={count}")
         if split != "train" and count < defaults.WARN_BELOW_TEST_POSITIVES:

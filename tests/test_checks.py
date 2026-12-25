@@ -21,7 +21,8 @@ def staged(tmp_path, monkeypatch):
                     "CASSKKKKKKKKF,KLGGALQAKK,,1\n"
                     "CASSHHHHHHHHF,KLGGALQAKK,,1\n", encoding="utf-8")
     ref.write_text("cdr3b,peptide,HLA,label\nCASSLGEQYF,GILGFVFTL,,0\n", encoding="utf-8")
-    mine, refs = readers.read_inputs(user, [ref])
+    columns = dict(cdr3b="cdr3b", epitope="peptide", hla="HLA", label="label")
+    mine, refs = readers.read_inputs(readers.CsvInput(user, columns), [readers.CsvInput(ref, columns)])
     out = tmp_path / "staged"
     out.mkdir()
     splits = ["train", "internal_test", "external_test"]
@@ -30,7 +31,7 @@ def staged(tmp_path, monkeypatch):
         row = mine.iloc[i]
         with (out / f"{split}.csv").open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
-            writer.writerow(("Epitope", "HLA", "CDR3beta", "Label"))
+            writer.writerow(("Epitope", "HLA", "CDR3B", "Label"))
             writer.writerow((row.epitope_canon, row.hla_two_field, row.cdr3_canon, 1))
             writer.writerow((row.epitope_canon, row.hla_two_field, mine.iloc[i + 3].cdr3_canon, 0))
     return out, clean_user(mine), refs, donors
@@ -121,7 +122,7 @@ def test_excluded_user_evidence_still_blocks_negatives(staged):
     ("HLA-B*07:02", "HLA-B*07:02:01"),
     ("HLA-B*07:02,CASSK", "HLA-A*02:01,CASSK"),
     ("GILGFVFTL,HLA-B*07:02,CASSK", "NLVPMVATV,HLA-B*07:02,CASSK"),
-    (",0", ",2"), (",0", ",1"), ("Label", "binding"),
+    (",0", ",2"), (",0", ",1"), ("Label", "binding"), ("CDR3B", "CDR3beta"),
 ])
 def test_tampered_csv(staged, old, new):
     path = staged[0] / "internal_test.csv"

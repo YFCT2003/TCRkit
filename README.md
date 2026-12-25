@@ -10,10 +10,16 @@ From this checkout, install with Python 3.11 or later using `python -m pip insta
 Then run the following command in a directory where `output/` does not exist.
 
 ```bash
-tcrkit build my_data.csv --ref model_a/train.csv model_b/train.csv
+tcrkit build my_data.csv \
+    --cdr3b cdr3b --epitope peptide --hla mhc --label label \
+    --ref model_a/train.csv \
+    --cdr3b CDR3 --epitope MT_pep --hla HLA_type --label Label \
+    --ref model_b/train.csv \
+    --cdr3b CDR3b --epitope epitope --hla HLA --label binder
 ```
 
-For a single reference, omit the second path.
+For a single reference, omit the second `--ref` and its columns. Use `--out runs/experiment1` to choose
+a new destination. Existing files and directories are never overwritten.
 TCRkit reads the pinned [IPD-IMGT/HLA files](resources/ipd_imgt_hla/3.66.0.source.json)
 from `resources/ipd_imgt_hla/3.66.0/` in the checkout, regardless of the working
 directory. Missing files download there automatically. For offline deployment,
@@ -22,23 +28,27 @@ with all seven files present.
 
 ## Input
 
-Supply UTF-8, comma-separated files with one header row. Column names are matched independently
-in each file. The following example illustrates the user schema. A full build needs enough
-independent receptors and epitopes for three splits and their negative samples.
+Supply UTF-8, comma-separated files with one header row. Specify the column names for each
+file immediately after its path. Matching is case-sensitive and ignores outer whitespace.
+The following example illustrates the user schema. A full build needs enough independent
+receptors and epitopes for three splits and their negative samples.
 
 ```csv
-CDR3beta,Epitope,HLA,Label
+cdr3b,peptide,mhc,label
 CASSLGQETQYV,GILGFVFTL,A*02:01,1
 ASSLGQETQY,NLVPMVATV,HLA-A02:01,1
 ```
 
 - **User data** require all four columns. Use `1` for positives and `0` for negatives.
-  For a confirmed positive-only file, add a `Label` column filled with `1`.
+  For a confirmed positive-only file, add a `label` column filled with `1`.
 - **Reference training data** require CDR3β and epitope. Include HLA and labels when available.
   All comparable rows constrain the test sets regardless of their label.
-- **Ambiguous headers** need clarification. Check the chain before renaming a generic
-  `CDR3` column to `CDR3beta`. If `HLA` holds allele names and `MHC` holds sequences,
-  rename the latter to `MHC_sequence`. See the [input guide](USER_GUIDE.md#input-columns).
+- **Optional fields** include `--chain COLUMN` and `--species COLUMN`. For mixed-species
+  data, select the TCR species column so non-human records are filtered out of the user
+  sample and donor pools. For mixed chains, supply the chain column.
+
+Only selected columns are read. Confirm the beta chain and label meanings before
+running. The [input guide](USER_GUIDE.md#input-columns) includes a PowerShell example.
 
 TCRkit combines positive evidence across all inputs. If a normalized CDR3β has positive
 records for two or more distinct peptides, it cannot appear as a sample or a donor.
@@ -47,7 +57,7 @@ Different HLA alleles for the same peptide count as one peptide.
 ## Output
 
 A successful build publishes exactly three files. Each has the header
-`Epitope,HLA,CDR3beta,Label`.
+`Epitope,HLA,CDR3B,Label`.
 
 | File | Epitope rule |
 | --- | --- |

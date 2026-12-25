@@ -1,5 +1,6 @@
 """Optional local CSV regression. Read the original evidence independently of TCRkit."""
 import csv
+import hashlib
 import os
 import re
 import subprocess
@@ -19,16 +20,9 @@ AA = "ACDEFGHIKLMNPQRSTVWY"
 SPLITS = ("train", "internal_test", "external_test")
 
 
-def reference_copy(path, directory):
-    # The local PISTE training schema uses CDR3 for beta. In epiTCR, MHC
-    # holds a sequence and HLA holds the allele. Only clarify these headers.
-    old, new = (b"CDR3,", b"CDR3beta,") if path == PISTE else (b",MHC,", b",MHC_sequence,")
-    head, data = path.read_bytes().split(b"\n", 1)
-    assert head.count(old) == 1
-    copy = directory / (path.parent.name + ".csv")
-    copy.write_bytes(head.replace(old, new) + b"\n" + data)
-    assert copy.read_bytes().split(b"\n", 1)[1] == data
-    return copy
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
 
 
 def read_source(path):
@@ -91,17 +85,31 @@ def sources():
 
 @pytest.mark.parametrize("refs", [(PISTE,), (EPI,), (PISTE, EPI)], ids=["PISTE", "epiTCR", "both"])
 def test_real_build(tmp_path, refs, sources):
-    copies = [reference_copy(p, tmp_path) for p in refs]
+    before = {p: digest(p) for p in (USER, *refs)}
     # The CLI runs outside the checkout and must find its own project resources.
     resource = ROOT / "resources/ipd_imgt_hla/3.66.0/Allelelist.txt"
-    cmd = [sys.executable, "-m", "tcrkit.cli", "build", USER, "--ref", *copies]
+    cmd = [sys.executable, "-m", "tcrkit.cli", "build", USER,
+           "--cdr3b", "cdr3b", "--epitope", "peptide", "--hla", "mhc", "--label", "label",
+           "--species", "TCR_SPECIES"]
+    for ref in refs:
+        if ref == PISTE:
+            cmd.extend(["--ref", ref, "--cdr3b", "CDR3", "--epitope", "MT_pep",
+                        "--hla", "HLA_type", "--label", "Label"])
+        else:
+            cmd.extend(["--ref", ref, "--cdr3b", "CDR3b", "--epitope", "epitope",
+                        "--hla", "HLA", "--label", "binder"])
+    out = tmp_path / "output"
+    if len(refs) > 1:
+        out = tmp_path / "runs" / "combined"
+        cmd.extend(["--out", out])
     run = subprocess.run(cmd, cwd=tmp_path, text=True, capture_output=True,
                          encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
     print(run.stdout)
     assert run.returncode == 0, run.stderr
-    for path, actual in zip([USER, *refs], [USER, *copies], strict=True):
+    assert {p: digest(p) for p in before} == before
+    for path in before:
         counts = sources[path][3]
-        summary = (f"{actual}: CDR3beta kept={counts['kept']} padded={counts['padded']} "
+        summary = (f"{path}: CDR3B kept={counts['kept']} padded={counts['padded']} "
                    f"invalid={counts['invalid']}")
         assert summary in run.stdout
         assert counts["invalid_epitope"] == 0
@@ -110,7 +118,6 @@ def test_real_build(tmp_path, refs, sources):
         r",([ABC]\*\d+:\d+)(?=[:,\s]|$)", resource.read_text(encoding="utf-8"))}
     known = set().union(*(sources[p][2] for p in (USER, *refs)))
     users = {c for c, _ in sources[USER][2]}
-    out = tmp_path / "output"
     assert {p.name for p in out.iterdir()} == {s + ".csv" for s in SPLITS}
     receptors, epitopes = {}, {}
     for split in SPLITS:
@@ -118,7 +125,7 @@ def test_real_build(tmp_path, refs, sources):
         pos, neg, seen = Counter(), Counter(), set()
         with (out / f"{split}.csv").open(encoding="utf-8", newline="") as stream:
             rows = csv.reader(stream)
-            assert next(rows) == ["Epitope", "HLA", "CDR3beta", "Label"]
+            assert next(rows) == ["Epitope", "HLA", "CDR3B", "Label"]
             for e, h, c, y in rows:
                 assert c.startswith("C") and 10 <= len(c) <= 20 and c in users
                 assert len(e) == 9 and h in alleles and y in {"0", "1"}

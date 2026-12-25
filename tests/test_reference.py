@@ -35,8 +35,17 @@ def inputs(tmp_path, monkeypatch):
     return user, [a, b]
 
 
+def read_tables(user, refs, *extra):
+    return readers.read_inputs(
+        readers.CsvInput(user, dict(cdr3b="cdr3b", epitope="peptide", hla="mhc", label="label")),
+        [readers.CsvInput(refs[0], dict(cdr3b="CDR3_beta", epitope="MT_pep")),
+         readers.CsvInput(refs[1], dict(cdr3b="TRB_CDR3", epitope="Epitope", label="binding")),
+         *extra],
+    )
+
+
 def test_union_constrains_positives_and_donor_only_neighbors(inputs):
-    user, refs = readers.read_inputs(*inputs)
+    user, refs = read_tables(*inputs)
     index = build_reference(user, refs)
     assert refs[1].iloc[0].cdr3_canon == user.iloc[0].cdr3_canon == "CASSLGQETQFF"
     assert index.cdr3 == {"CASSNNNNNNNNF", "CASSQQQQQQQF", "CASSLGQETQFF", "CASSKKKKKKKKF"}
@@ -79,7 +88,8 @@ def test_multi_target_uses_distinct_positive_epitopes_from_all_sources(inputs):
                      "CASSKKKKKKKKF,SLYNTVATL,?,1\n"
                      "CASSMMMMMMMMF,SLYNTVATL,,0\n"
                      "CASSYYYYYYYYF,?,,1\n", encoding="utf-8")
-    mine, tables = readers.read_inputs(user, [*refs, extra])
+    mine, tables = read_tables(user, refs, readers.CsvInput(
+        extra, dict(cdr3b="CDR3beta", epitope="Epitope", hla="HLA", label="binder")))
     index = build_reference(mine, tables)
     cleaned = clean_user(mine, index.binders).set_index("cdr3_canon")
     assert cleaned.loc["CASSKKKKKKKKF", "distinct_epitopes"] == 3
@@ -94,7 +104,7 @@ def test_multi_target_uses_distinct_positive_epitopes_from_all_sources(inputs):
 
 
 def test_independent_check_rejects_injected_leaks(inputs):
-    _, refs = readers.read_inputs(*inputs)
+    _, refs = read_tables(*inputs)
     hits, peptides = reference_overlaps(
         {"internal_test": {"CASSLGQETQFF", "CASSQQQQQQQQF"},
          "external_test": {"CASSLGQETQYF", "CASSLGQETYYF"}},
@@ -115,7 +125,8 @@ def test_only_reliable_pairs_enter_binders_before_user_filtering(inputs):
     third.write_text("cdr3b,peptide,HLA,Label\nCASSIIIIIIIIF,GILGFVFTL,B*07:02,1\n"
                      "CASSVVVVVVVVF,GILGFVFTL,?,1\nCASSRRRRRRRRF,?,A*02:01,1\n",
                      encoding="utf-8")
-    mine, tables = readers.read_inputs(user, [*refs, third])
+    mine, tables = read_tables(user, refs, readers.CsvInput(
+        third, dict(cdr3b="cdr3b", epitope="peptide", hla="HLA", label="Label")))
     index = build_reference(mine, tables)
     assert index.binders["GILGFVFTL"] == {
         "CASSLGQETQFF", "CASSLGQETQYF", "CASSWWWWWWWWF",
@@ -131,11 +142,15 @@ def test_all_external_epitopes_excluded_at_cli(inputs, capsys):
     user, refs = inputs
     with refs[0].open("a", encoding="utf-8") as stream:
         stream.write("*,NLVPMVATV\n")
-    mine, tables = readers.read_inputs(user, refs)
+    mine, tables = read_tables(user, refs)
     with pytest.raises(Infeasible) as error:
         index = build_reference(mine, tables)
         plan_csv_split(clean_user(mine, index.binders), index)
     assert "N1" in {c["id"] for c in error.value.evidence["falsified_conditions"]}
-    assert main(["build", str(user), "--ref", *map(str, refs)]) == 2
+    assert main(["build", str(user), "--cdr3b", "cdr3b", "--epitope", "peptide",
+                 "--hla", "mhc", "--label", "label",
+                 "--ref", str(refs[0]), "--cdr3b", "CDR3_beta", "--epitope", "MT_pep",
+                 "--ref", str(refs[1]), "--cdr3b", "TRB_CDR3", "--epitope", "Epitope",
+                 "--label", "binding"]) == 2
     assert "external_test" in capsys.readouterr().err
     assert not (user.parent / "output").exists()

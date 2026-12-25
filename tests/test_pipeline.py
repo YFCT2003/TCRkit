@@ -13,6 +13,8 @@ from rapidfuzz.distance import Levenshtein
 from tcrkit import readers
 from tcrkit.cli import main
 
+USER_COLUMNS = ["--cdr3b", "cdr3b", "--epitope", "peptide", "--hla", "mhc", "--label", "label"]
+
 
 def test_build_two_train_files_to_three_csvs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -31,7 +33,10 @@ def test_build_two_train_files_to_three_csvs(tmp_path, monkeypatch):
         (tmp_path / folder).mkdir()
         (tmp_path / folder / "train.csv").write_text(text, encoding="utf-8")
 
-    assert main(["build", "my_data.csv", "--ref", "a/train.csv", "b/train.csv"]) == 0
+    assert main(["build", "my_data.csv", *USER_COLUMNS,
+                 "--ref", "a/train.csv", "--cdr3b", "CDR3_beta", "--epitope", "MT_pep",
+                 "--ref", "b/train.csv", "--cdr3b", "TRB_CDR3", "--epitope", "Epitope",
+                 "--label", "binding"]) == 0
     output = tmp_path / "output"
     assert {p.name for p in output.iterdir()} == {
         "train.csv", "internal_test.csv", "external_test.csv",
@@ -39,7 +44,7 @@ def test_build_two_train_files_to_three_csvs(tmp_path, monkeypatch):
     for path in output.iterdir():
         with path.open(encoding="utf-8", newline="") as stream:
             reader = csv.DictReader(stream)
-            assert reader.fieldnames == ["Epitope", "HLA", "CDR3beta", "Label"]
+            assert reader.fieldnames == ["Epitope", "HLA", "CDR3B", "Label"]
             assert {row["Label"] for row in reader} == {"0", "1"}
 
 
@@ -65,7 +70,49 @@ def build_args(tmp_path, monkeypatch):
                              "CASSLGQETQYF,GILGFVFTL,B*07:02,1\n", encoding="utf-8")
     Path("b.csv").write_text("TRB_CDR3,MT_pep,binding\nASSLGEQY,GILGFVFTL,1\n",
                              encoding="utf-8")
-    return ["build", "mine.csv", "--ref", "a.csv", "b.csv"]
+    return ["build", "mine.csv", *USER_COLUMNS,
+            "--ref", "a.csv", "--cdr3b", "CDR3beta", "--epitope", "Epitope",
+            "--hla", "HLA", "--label", "Label",
+            "--ref", "b.csv", "--cdr3b", "TRB_CDR3", "--epitope", "MT_pep", "--label", "binding"]
+
+
+@pytest.mark.parametrize("group,flag", [
+    ("mine.csv", "--cdr3b"), ("mine.csv", "--epitope"), ("mine.csv", "--hla"),
+    ("mine.csv", "--label"), ("a.csv", "--cdr3b"), ("b.csv", "--epitope"),
+])
+def test_missing_column_never_inherits_or_guesses(build_args, capsys, group, flag):
+    i = build_args.index(flag, build_args.index(group))
+    del build_args[i:i + 2]
+    assert main(build_args) == 4
+    message = capsys.readouterr().err
+    assert group in message and flag in message
+    assert not Path("output").exists()
+
+
+def test_duplicate_option_in_one_group_is_rejected(build_args, capsys):
+    assert main([*build_args, "--label", "other"]) == 4
+    message = capsys.readouterr().err
+    assert "b.csv" in message and "--label" in message
+    assert not Path("output").exists()
+
+
+def test_reference_optional_columns_do_not_carry_over(build_args, capsys):
+    # b.csv has a binding column but it contributes no positives unless selected.
+    assert build_args[-2:] == ["--label", "binding"]
+    assert main(build_args[:-2]) == 0
+    log = capsys.readouterr()
+    assert "Warning: b.csv: no --label" in log.err
+    assert "Warning: a.csv" not in log.err
+    assert "cross_reactivity_strict_exclusion=1" in log.out
+
+
+def test_same_file_can_have_distinct_column_groups(build_args, capsys):
+    Path("other.csv").write_text("first,second,peptide\nCASSLGEQYF,CASSLGQETQYF,GILGFVFTL\n",
+                                 encoding="utf-8")
+    assert main([*build_args, "--ref", "other.csv", "--cdr3b", "first", "--epitope", "peptide",
+                 "--ref", "other.csv", "--cdr3b", "second", "--epitope", "peptide"]) == 0
+    log = capsys.readouterr().out
+    assert "other.csv: CDR3B='first'" in log and "other.csv: CDR3B='second'" in log
 
 
 def test_ratios_isolation_two_field_targets_and_repeatability(build_args, capsys):
@@ -85,7 +132,7 @@ def test_ratios_isolation_two_field_targets_and_repeatability(build_args, capsys
         assert Counter((r["Epitope"], r["HLA"], r["Label"]) for r in rows) == {
             (*target, "1"): n, (*target, "0"): n,
         }
-        receptors[split] = {r["CDR3beta"] for r in rows}
+        receptors[split] = {r["CDR3B"] for r in rows}
         assert len(receptors[split]) == 2 * n
         assert all(c.startswith("C") and c.endswith("V") for c in receptors[split])
         if split != "train":
@@ -138,14 +185,64 @@ def test_reference_positive_removes_both_target_and_donor(build_args, capsys, al
     ref = Path("third.csv")
     ref.write_text(f"cdr3b,peptide,{alias}\n{receptor('A')},SLYNTVATL,1\n"
                    f"{receptor('L')},GILGFVFTL,1\n", encoding="utf-8")
-    assert main([*build_args, str(ref)]) == 0
+    assert main([*build_args, "--ref", str(ref), "--cdr3b", "cdr3b",
+                 "--epitope", "peptide", "--label", alias]) == 0
     assert "cross_reactivity_strict_exclusion=4" in capsys.readouterr().out
     rows = []
     for path in Path("output").glob("*.csv"):
         with path.open(encoding="utf-8", newline="") as stream:
             rows.extend(csv.DictReader(stream))
     assert len(rows) == 18
-    assert not {receptor("A"), receptor("L")} & {r["CDR3beta"] for r in rows}
+    assert not {receptor("A"), receptor("L")} & {r["CDR3B"] for r in rows}
+
+
+def test_original_headers_and_custom_output(build_args, capsys):
+    assert main(build_args) == 0
+    expected = {p.name: p.read_bytes() for p in Path("output").iterdir()}
+    Path("mine.csv").write_text(Path("mine.csv").read_text().replace(
+        "cdr3b,peptide,mhc", "beta sequence,antigen,allele"), encoding="utf-8")
+    Path("a.csv").write_text(Path("a.csv").read_text().replace("CDR3beta", "CDR3"),
+                             encoding="utf-8")
+    Path("b.csv").write_text("CDR3b,epitope,HLA,MHC,binder\nASSLGEQY,GILGFVFTL,"
+                             "A*02:01,YYSEYRNIYAQTDESNLYLSYDYYTWAERAYEWY,1\n", encoding="utf-8")
+    inputs = {p: p.read_bytes() for p in Path.cwd().glob("*.csv")}
+    out = Path("runs/first run")
+    cmd = ["build", "mine.csv", "--cdr3b", "beta sequence", "--epitope", "antigen",
+           "--hla", "allele", "--label", "label",
+           "--ref", "a.csv", "--cdr3b", "CDR3", "--epitope", "Epitope",
+           "--hla", "HLA", "--label", "Label",
+           "--ref", "b.csv", "--cdr3b", "CDR3b", "--epitope", "epitope",
+           "--hla", "HLA", "--label", "binder", "--out", str(out)]
+    capsys.readouterr()
+    assert main(cmd) == 0
+    log = capsys.readouterr().out
+    assert "CDR3B='CDR3'" in log and "HLA='HLA'" in log
+    assert "external_test: positives=1 negatives=1" in log
+    assert main(cmd) == 4
+    assert str(out) in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == expected
+    assert all(p.read_bytes() == data for p, data in inputs.items())
+
+
+def test_same_basename_independent_column_groups(build_args, capsys):
+    for folder, source, name in [("one", "a.csv", "one peptide"), ("two", "b.csv", "ligand")]:
+        Path(folder).mkdir()
+        content = Path(source).read_text().replace("Epitope", name).replace("MT_pep", name)
+        Path(folder, "train.csv").write_text(content, encoding="utf-8")
+    assert main(["build", "mine.csv", *USER_COLUMNS,
+                 "--ref", "one/train.csv", "--cdr3b", "CDR3beta", "--epitope", "one peptide",
+                 "--hla", "HLA", "--label", "Label",
+                 "--ref", "two/train.csv", "--cdr3b", "TRB_CDR3", "--epitope", "ligand",
+                 "--label", "binding"]) == 0
+    log = capsys.readouterr().out
+    assert "Epitope='one peptide'" in log and "Epitope='ligand'" in log
+
+
+def test_output_directory_in_limited_console(build_args, monkeypatch):
+    out = io.TextIOWrapper(io.BytesIO(), encoding="ascii", write_through=True)
+    monkeypatch.setattr(sys, "stdout", out)
+    assert main([*build_args, "--out", "结果"]) == 0
+    assert len(list(Path("结果").glob("*.csv"))) == 3
 
 
 def test_allow_more_than_one_external_unit_when_donors_require_it(tmp_path, monkeypatch):
@@ -156,7 +253,8 @@ def test_allow_more_than_one_external_unit_when_donors_require_it(tmp_path, monk
     rows = [f"{receptor(c)},{e * 9},A*02:01,1" for c, e in zip("ACDEFGHI", "KKLLMMNN")]
     Path("mine.csv").write_text("cdr3b,peptide,mhc,label\n" + "\n".join(rows), encoding="utf-8")
     Path("ref.csv").write_text("cdr3b,peptide\nCASSWWWWWWWWF,YYYYYYYYY\n", encoding="utf-8")
-    assert main(["build", "mine.csv", "--ref", "ref.csv"]) == 0
+    assert main(["build", "mine.csv", *USER_COLUMNS, "--ref", "ref.csv",
+                 "--cdr3b", "cdr3b", "--epitope", "peptide"]) == 0
     epitopes = {}
     for split, size in [("train", 2), ("internal_test", 2), ("external_test", 4)]:
         with Path(f"output/{split}.csv").open(encoding="utf-8", newline="") as stream:
@@ -184,13 +282,14 @@ def test_large_external_split_can_still_be_one_donor_short(tmp_path, monkeypatch
     Path("mine.csv").write_text("cdr3b,peptide,mhc,label\n" + "".join(
         f"{c},{e},A*02:01,1\n" for c, e in pairs), encoding="utf-8")
     Path("ref.csv").write_text("cdr3b,peptide\nCASSWWWWWWWWF,YYYYYYYYY\n", encoding="utf-8")
-    assert main(["build", "mine.csv", "--ref", "ref.csv"]) == 0
+    assert main(["build", "mine.csv", *USER_COLUMNS, "--ref", "ref.csv",
+                 "--cdr3b", "cdr3b", "--epitope", "peptide"]) == 0
     seen = []
     for path in Path("output").glob("*.csv"):
         with path.open(encoding="utf-8", newline="") as stream:
             rows = list(csv.DictReader(stream))
-        pos = [(r["CDR3beta"], r["Epitope"]) for r in rows if r["Label"] == "1"]
-        neg = [(r["CDR3beta"], r["Epitope"]) for r in rows if r["Label"] == "0"]
+        pos = [(r["CDR3B"], r["Epitope"]) for r in rows if r["Label"] == "1"]
+        neg = [(r["CDR3B"], r["Epitope"]) for r in rows if r["Label"] == "0"]
         assert len(pos) == len(set(neg)) == len(neg) > 0
         assert not set(neg).intersection(pairs)
         seen.extend(pos)
@@ -204,8 +303,9 @@ def test_non_utf8_console_can_display_column_mapping_and_label_warning(build_arg
     err = io.TextIOWrapper(io.BytesIO(), encoding="ascii", write_through=True)
     monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(sys, "stderr", err)
-    assert main([*build_args, "unlabelled.csv"]) == 0
-    assert b"CDR3beta=" in out.buffer.getvalue()
+    assert main([*build_args, "--ref", "unlabelled.csv", "--cdr3b", "CDR3β",
+                 "--epitope", "Epitope"]) == 0
+    assert b"CDR3B=" in out.buffer.getvalue()
     assert b"Warning: unlabelled.csv" in err.buffer.getvalue()
 
 
@@ -274,7 +374,7 @@ def test_different_hlas_for_one_epitope_keep_their_own_negatives(build_args):
             assert (positive["Label"], negative["Label"]) == ("1", "0")
             assert positive["Epitope"] == negative["Epitope"]
             assert positive["HLA"] == negative["HLA"]
-            assert positive["CDR3beta"] != negative["CDR3beta"]
+            assert positive["CDR3B"] != negative["CDR3B"]
             targets[positive["Epitope"], positive["HLA"]] += 1
     assert targets == {("GILGFVFTL", "HLA-A*02:01"): 9,
                        ("GILGFVFTL", "HLA-B*07:02"): 1,
