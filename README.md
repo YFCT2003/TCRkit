@@ -9,7 +9,7 @@ you supply for the models being compared.
 
 **Current scope** · Human HLA-A, HLA-B and HLA-C · 9-residue peptides · CDR3β lengths of 10–20 residues after normalization
 
-![Your CSV supplies examples and donors. Reference CSVs supply constraints and evidence. TCRkit splits, pairs and checks the data before writing three files.](assets/workflow.svg)
+![After standardization, reference data guide sample filtering and leakage-aware splitting. TCRkit samples negatives within each split and independently validates all three CSVs before export.](assets/workflow.svg)
 
 ## Highlights
 

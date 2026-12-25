@@ -1,62 +1,80 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="260" viewBox="0 0 1000 260" role="img" aria-labelledby="title desc">
-  <title id="title">How TCRkit builds three datasets</title>
-  <desc id="desc">The user table supplies examples and donors. Reference training tables constrain the split and supply binding evidence. TCRkit groups receptors, splits the data, pairs examples within each split and validates three CSVs.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="620" viewBox="0 0 880 620"
+     role="img" aria-labelledby="title desc">
+  <title id="title">TCRkit workflow</title>
+  <desc id="desc">After standardization, reference training data guide sample filtering
+    and leakage-aware splitting. Both tests hold out CDR3β sequences. Internal test
+    epitopes occur in training, while external test epitopes are held out. TCRkit samples
+    negatives within each split and independently validates all three CSVs before export.</desc>
   <defs>
-    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-      <path d="M0 0L7 3.5 0 7Z" fill="#476176"/>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="10" markerHeight="10"
+            markerUnits="userSpaceOnUse" refX="10" refY="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#24292f"/>
     </marker>
-    <g id="file" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M0 0h12l6 6v17H0zM12 0v6h6M4 12h10M4 17h10"/>
-    </g>
+    <style>
+      text { text-anchor: middle; font: 21px Arial, Helvetica, sans-serif; fill: #24292f; }
+      .heading { font-size: 23px; font-weight: bold; }
+      .detail { font-size: 19px; }
+      .lines { fill: none; stroke: #24292f; stroke-width: 1.6; }
+      .flow { marker-end: url(#arrow); }
+    </style>
   </defs>
-  <rect width="1000" height="260" rx="16" fill="#f5f8fb"/>
-  <g font-family="Arial, Helvetica, sans-serif" fill="#142e46">
-    <g font-size="14" font-weight="700" letter-spacing="2" fill="#4a6479">
-      <text x="25" y="31">INPUTS</text>
-      <text x="355" y="31">TCRKIT BUILD</text>
-      <text x="730" y="31">OUTPUTS</text>
-    </g>
-    <g stroke="#476176" stroke-width="2" fill="none" marker-end="url(#arrow)">
-      <path d="M294 88h52"/>
-      <path d="M294 194h52" stroke-dasharray="5 4"/>
-      <path d="M668 141h26V75h28"/>
-      <path d="M668 141h54"/>
-      <path d="M668 141h26v66h28"/>
-    </g>
-    <rect x="24" y="47" width="270" height="82" rx="10" fill="#daf3ee" stroke="#93d4c5"/>
-    <rect x="24" y="153" width="270" height="82" rx="10" fill="#e7ebff" stroke="#b7c3f4"/>
-    <g font-size="20" font-weight="700">
-      <text x="42" y="80" fill="#106b5e">Your labelled CSV</text>
-      <text x="42" y="186" fill="#3f4b9d">Reference CSVs</text>
-    </g>
-    <g font-size="17">
-      <text x="42" y="106">Examples and donors</text>
-      <text x="42" y="212">Constraints and evidence</text>
-    </g>
-    <rect x="355" y="47" width="313" height="188" rx="10" fill="#142e46"/>
-    <path d="M383 78v125" stroke="#628293" stroke-width="2"/>
-    <g fill="#70e0c7" stroke="#142e46" stroke-width="4">
-      <circle cx="383" cy="78" r="8"/><circle cx="383" cy="120" r="8"/>
-      <circle cx="383" cy="162" r="8"/><circle cx="383" cy="204" r="8"/>
-    </g>
-    <g font-size="18" fill="#fff">
-      <text x="406" y="84">Normalize and filter</text>
-      <text x="406" y="126">Group receptors and split</text>
-      <text x="406" y="168">Pair rows within each split</text>
-      <text x="406" y="210">Check all three files</text>
-    </g>
-    <g fill="white" stroke="#c5d3df">
-      <rect x="730" y="47" width="246" height="56" rx="9"/>
-      <rect x="730" y="113" width="246" height="56" rx="9"/>
-      <rect x="730" y="179" width="246" height="56" rx="9"/>
-    </g>
-    <g color="#106b5e">
-      <use href="#file" x="746" y="63"/><use href="#file" x="746" y="129"/><use href="#file" x="746" y="195"/>
-    </g>
-    <g font-family="Consolas, 'Courier New', monospace" font-size="18" font-weight="700">
-      <text x="779" y="81">train.csv</text>
-      <text x="779" y="147">internal_test.csv</text>
-      <text x="779" y="213">external_test.csv</text>
-    </g>
+  <rect width="880" height="620" fill="white"/>
+
+  <text class="heading" x="220" y="33">User Dataset</text>
+  <text class="heading" x="660" y="33">Reference Training Datasets</text>
+  <text x="220" y="78">TCR–pMHC pairs</text>
+  <text x="660" y="78">Model A · Model B · Model C</text>
+  <g class="lines">
+    <path class="flow" d="M220 91V123"/>
+    <path class="flow" d="M660 91V123"/>
   </g>
+
+  <text x="220" y="148">Standardization</text>
+  <text x="660" y="148">Standardization</text>
+  <text x="220" y="210">Sample Filtering</text>
+  <text x="220" y="272">Leakage-aware Splitting</text>
+  <g class="lines">
+    <path class="flow" d="M220 158V185"/>
+    <path class="flow" d="M220 220V247"/>
+    <path class="flow" d="M660 158V265H348"/>
+    <path class="flow" d="M660 203H310"/>
+  </g>
+
+  <g class="lines">
+    <path d="M220 283V300 M140 300H740"/>
+    <path class="flow" d="M140 300V323"/>
+    <path class="flow" d="M440 300V323"/>
+    <path class="flow" d="M740 300V323"/>
+  </g>
+  <text class="heading" x="140" y="349">Training</text>
+  <text class="heading" x="440" y="349">Internal Test</text>
+  <text class="heading" x="740" y="349">External Test</text>
+  <text class="detail" x="440" y="377">Unseen CDR3β</text>
+  <text class="detail" x="440" y="401">Seen Epitope</text>
+  <text class="detail" x="740" y="377">Unseen CDR3β</text>
+  <text class="detail" x="740" y="401">Unseen Epitope</text>
+
+  <g class="lines">
+    <path class="flow" d="M140 360V438"/>
+    <path class="flow" d="M440 412V438"/>
+    <path class="flow" d="M740 412V438"/>
+  </g>
+  <text x="140" y="464">Negative Sampling</text>
+  <text x="440" y="464">Negative Sampling</text>
+  <text x="740" y="464">Negative Sampling</text>
+  <g class="lines">
+    <path d="M140 475V492H740V475"/>
+    <path class="flow" d="M440 475V512"/>
+  </g>
+  <text class="heading" x="440" y="538">Independent Validation</text>
+
+  <g class="lines">
+    <path d="M440 549V565 M140 565H740"/>
+    <path class="flow" d="M140 565V581"/>
+    <path class="flow" d="M440 565V581"/>
+    <path class="flow" d="M740 565V581"/>
+  </g>
+  <text x="140" y="605">train.csv</text>
+  <text x="440" y="605">internal_test.csv</text>
+  <text x="740" y="605">external_test.csv</text>
 </svg>
