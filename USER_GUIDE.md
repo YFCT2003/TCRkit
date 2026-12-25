@@ -223,9 +223,14 @@ by their positive records across all inputs, then breaks ties with the fixed see
 | --- | --- |
 | Tier 1 | MHC class II only |
 | Tier 2 | MHC class I only, with every two-field allele verified and different from the target HLA |
+| Tier 3 (historical, inactive) | MHC class I only, with every two-field allele verified, at least one matching the target HLA, and all donor antigen categories known and distinct from the target's known category |
 | Tier 4 | All other eligible donors, including matching HLA, mixed classes or unknown class |
 
-The CSV workflow skips Tier 3 because it has no antigen-category input.
+TCRkit keeps the original tier numbers for comparison with earlier results.
+The CSV workflow accepts no antigen-category input and never assigns Tier 3.
+Different peptide sequences alone cannot establish different antigen categories.
+Eligible donors that would have met the historical Tier 3 criteria fall into Tier 4.
+
 These preferences may let a model exploit MHC class or allele differences.
 The 1:1 ratio is an evaluation convention and does not estimate binding prevalence.
 
