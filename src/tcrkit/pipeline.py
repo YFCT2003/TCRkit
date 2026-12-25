@@ -17,35 +17,6 @@ from tcrkit.reference import build_reference
 from tcrkit.split import Infeasible, plan_csv_split
 
 
-def explain_infeasible(exc: Infeasible) -> str:
-    """Distinguish proven constraints from a bounded search that found no solution."""
-    if exc.code == "no_positives":
-        return exc.evidence["summary"]
-    causes = {c["id"]: c["evidence"] for c in exc.evidence.get("falsified_conditions", [])}
-    if "N1" in causes:
-        return ("no eligible external_test epitope remains after reference and receptor "
-                "group exclusion. Provide additional unexposed user data.")
-    if "N2" in causes:
-        return ("internal_test needs a train epitope with a separate unexposed "
-                "receptor group. Provide more independent user receptors.")
-    if "N3" in causes:
-        return f"need at least {causes['N3']['required']} eligible positives across three splits."
-    if "N6" in causes:
-        epitope = causes["N6"]["epitopes_without_a_legal_donor"][0]["epitope"]
-        return f"no eligible negative donor for {epitope}. Provide more unrelated user receptors."
-    if "N4" in causes:
-        return ("too few independent receptor groups to satisfy both test sets. "
-                "Provide more unexposed receptors and epitopes.")
-    message = "No legal split found within the search limit. A valid split may still exist."
-    closest = exc.evidence.get("closest_attempt") or {}
-    for problem in closest.get("violated_constraints", []):
-        if "legal_donors" in problem:
-            return (f"{message} Closest attempt: "
-                    f"{problem['split']} {problem['epitope']} {problem['hla']} needs "
-                    f"{problem['k']} negative donors, found {problem['legal_donors']}.")
-    return message
-
-
 def _paired_rows(positives, replacements, sequences):
     for row in positives.itertuples(index=False):
         target = row.epitope_canon, row.hla_canon, *sequences[row.hla_canon]
@@ -78,8 +49,8 @@ def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("outp
                f"references={len(references)}")
     print_message(summary + "".join(f" {key}={n}" for key, n in reasons.items()), sys.stdout)
     if not positives:
-        raise Infeasible("no_positives", {"summary": "no eligible positives. Check the filter "
-                         "counts above and provide Label=1 rows with valid HLA-A/B/C alleles."})
+        raise Infeasible("no eligible positives. Check the filter counts above and provide "
+                         "Label=1 rows with valid HLA-A/B/C alleles.")
 
     plan = plan_csv_split(cleaned, index)
     replacements = sample_csv_negatives(plan, index.binders, user, references)

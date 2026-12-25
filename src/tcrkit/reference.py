@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from tcrkit import defaults
 from tcrkit.distance import cross_pairs
 
 Binders = dict[str, frozenset[str]]  # epitope -> known positive CDR3beta sequences
@@ -17,18 +18,15 @@ class ReferenceIndex:
     epitopes: set[str]
     binders: Binders
 
-    def blocked_candidates(self, receptors: set[str], epitopes: set[str],
-                           k_cdr3: int, k_epitope: int) -> dict[str, set[str]]:
+    def blocked_candidates(self, receptors: set[str], epitopes: set[str]) -> dict[str, set[str]]:
         """Return user-side hits, including donor-only receptors."""
         return {
-            "cdr3": _hits(receptors, self.cdr3, k_cdr3),
-            "epitope": _hits(epitopes, self.epitopes, k_epitope),
+            "cdr3": _hits(receptors, self.cdr3, defaults.MIN_CDR3_DISTANCE),
+            "epitope": _hits(epitopes, self.epitopes, defaults.MIN_EPITOPE_DISTANCE),
         }
 
 
 def _hits(candidates: set[str], reference: set[str], k: int) -> set[str]:
-    if k == 1:
-        return candidates & reference
     return {seq for seq, _ in cross_pairs(candidates, reference, k)}
 
 

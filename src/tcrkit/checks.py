@@ -44,9 +44,7 @@ def _forbidden_pairs(left: set[str], right: set[str], k: int) -> list[tuple[str,
 
 
 def reference_overlaps(receptors: dict[str, set[str]], external_epitopes: set[str],
-                       references: list[pd.DataFrame], *,
-                       k_cdr3: int = defaults.MIN_CDR3_DISTANCE,
-                       k_epitope: int = defaults.MIN_EPITOPE_DISTANCE) -> tuple[list[dict], list[dict]]:
+                       references: list[pd.DataFrame]) -> tuple[list[dict], list[dict]]:
     """Recompute forbidden pairs without the planner's index or group assignments.
 
     Each test receptor set includes positive, generated negative and donor sequences.
@@ -58,12 +56,12 @@ def reference_overlaps(receptors: dict[str, set[str]], external_epitopes: set[st
         {"split": split, "cdr3": a, "reference_cdr3": b,
          "distance": int(Levenshtein.distance(a, b))}
         for split in ("internal_test", "external_test")
-        for a, b in _forbidden_pairs(receptors[split], ref_cdr3, k_cdr3)
+        for a, b in _forbidden_pairs(receptors[split], ref_cdr3, defaults.MIN_CDR3_DISTANCE)
     ]
     exposed_epitopes = [
         {"split": "external_test", "epitope": a, "reference_epitope": b,
          "distance": int(Levenshtein.distance(a, b))}
-        for a, b in _forbidden_pairs(external_epitopes, ref_epitopes, k_epitope)
+        for a, b in _forbidden_pairs(external_epitopes, ref_epitopes, defaults.MIN_EPITOPE_DISTANCE)
     ]
     return exposed_receptors, exposed_epitopes
 
@@ -174,8 +172,7 @@ def check_csvs(directory: Path, user: pd.DataFrame, references: list[pd.DataFram
         hits = _forbidden_pairs(receptors[left], receptors[right], kc)
         if hits:
             raise CheckError(f"CDR3B overlap between {left} and {right}: {hits[0]}")
-    hits, peptides = reference_overlaps(receptors, epitopes["external_test"], references,
-                                        k_cdr3=kc, k_epitope=ke)
+    hits, peptides = reference_overlaps(receptors, epitopes["external_test"], references)
     if hits or peptides:
         raise CheckError(f"Reference overlap: {(hits or peptides)[0]}")
     return counts

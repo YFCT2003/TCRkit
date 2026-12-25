@@ -161,6 +161,27 @@ def test_external_epitope_distance_to_second_reference(build_args, peptide, code
     assert Path("output").exists() == (code == 0)
 
 
+@pytest.mark.parametrize("flag", ["--config", "--resources", "--cdr3beta", "--manifest"])
+def test_obsolete_options_cannot_start_a_build(build_args, capsys, flag):
+    with pytest.raises(SystemExit) as error:
+        main([*build_args, flag, "unused"])
+    assert error.value.code == 4
+    assert flag in capsys.readouterr().err
+    assert not Path("output").exists()
+
+
+def test_off_task_donors_and_repeated_targets_survive_input_reordering(build_args):
+    path = Path("mine.csv")
+    header, *rows = path.read_text().splitlines()
+    # A duplicate at lower HLA resolution must not change the split or pairing.
+    assert main([*build_args, "--out", "first"]) == 0
+    duplicate = rows[0].replace("A*02:01:01:01", "A0201")
+    path.write_text("\n".join([header, duplicate, *reversed(rows)]))
+    assert main([*build_args, "--out", "second"]) == 0
+    for name in ("train.csv", "internal_test.csv", "external_test.csv"):
+        assert (Path("first") / name).read_bytes() == (Path("second") / name).read_bytes()
+
+
 def test_no_local_donors_explains_search_limit(build_args, capsys):
     path = Path("mine.csv")
     path.write_text("\n".join(line for line in path.read_text().splitlines()

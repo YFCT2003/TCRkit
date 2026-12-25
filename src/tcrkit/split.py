@@ -14,39 +14,42 @@ from __future__ import annotations
 import hashlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from itertools import combinations
 
 import pandas as pd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from tcrkit import defaults
+from tcrkit.defaults import SPLITS
 from tcrkit.distance import cross_pairs, neighbor_pairs
 from tcrkit.identity import atomic_group_id
 from tcrkit.reference import Binders, ReferenceIndex
 
-SPLITS = defaults.SPLITS
-
 MAX_SPLIT_ATTEMPTS = 64
-
-CDR3_ISOLATED_PAIRS = (("train", "internal_test"), ("train", "external_test"),
-                       ("internal_test", "external_test"))
-PROVEN_INFEASIBLE = "split_proven_infeasible"
-SEARCH_EXHAUSTED = "split_search_exhausted"
-
-# A search limit cannot establish that a split is impossible.
-EXHAUSTED_DIAGNOSIS = (
-    "No legal split was found within the search limit. This is "
-    "not a result about whether a legal split exists."
-)
 
 
 class Infeasible(Exception):
-    """A constraint failed or the bounded search ran out of candidates."""
+    """A required condition failed or the bounded search found no split."""
 
-    def __init__(self, code: str, evidence: dict):
-        super().__init__(f"{code}: {evidence.get('summary', '')}".strip())
-        self.code = code
-        self.evidence = evidence
+
+class SearchExhausted(Infeasible):
+    """The search limit does not prove infeasibility."""
+
+    def __init__(self, attempts: int, violations: list[dict]):
+        self.attempts = attempts
+        message = (f"No legal split found within the search limit ({attempts} distinct "
+                   "assignments checked). A valid split may still exist.")
+        for v in violations:
+            if "legal_donors" in v:
+                noun = "donor" if v["k"] == 1 else "donors"
+                message += (f" Closest attempt: {v['split']} {v['epitope']} {v['hla']} "
+                            f"needs {v['k']} negative {noun}, found {v['legal_donors']}.")
+                break
+        else:
+            if violations:
+                message += f" Closest attempt failed {violations[0]['constraint']}."
+        super().__init__(message)
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,6 @@ class _Structure:
     units: dict[str, dict]                      # placement unit id -> groups, epitopes, size
     exposed_groups: set[str]                    # Atomic Groups confined to Training
     internal_epitopes: set[str]                 # epitopes that can appear in Internal at all
-    by_epitope: dict[str, dict[str, int]]       # epitope -> Atomic Group -> positive count
     group_positives: dict[str, int]             # Atomic Group -> positive count
 
 
@@ -66,21 +68,14 @@ class Split:
 
     positives: pd.DataFrame   # one candidate positive sample per row, + split
     donors: pd.DataFrame      # one eligible donor CDR3beta per row, + split (donor-only too)
-    groups: pd.DataFrame      # cdr3_canon -> atomic_group_id
-    feasibility: dict         # necessary conditions, donor counts and search diagnostics
 
 
 def plan_csv_split(cleaned: pd.DataFrame, reference: ReferenceIndex) -> Split:
     """Split user positives and donors under the V1 CSV defaults."""
     positives, donors = _candidates(cleaned)
-    k_cdr3, k_epitope = defaults.MIN_CDR3_DISTANCE, defaults.MIN_EPITOPE_DISTANCE
-    blocked = reference.blocked_candidates(
-        set(positives["cdr3_canon"]) | set(donors["cdr3_canon"]),
-        set(positives["epitope_canon"]), k_cdr3, k_epitope,
-    )
-    binders = reference.binders
-    seed = defaults.SEED
-    group_of = _atomic_groups(set(positives["cdr3_canon"]) | set(donors["cdr3_canon"]), k_cdr3)
+    receptors = set(positives["cdr3_canon"]) | set(donors["cdr3_canon"])
+    blocked = reference.blocked_candidates(receptors, set(positives["epitope_canon"]))
+    group_of = _atomic_groups(receptors)
     positives["atomic_group_id"] = positives["cdr3_canon"].map(group_of)
     donors["atomic_group_id"] = donors["cdr3_canon"].map(group_of)
 
@@ -88,58 +83,17 @@ def plan_csv_split(cleaned: pd.DataFrame, reference: ReferenceIndex) -> Split:
     # when the only matching member is eligible solely as a negative donor.
     exposed_groups = {group_of[seq] for seq in blocked["cdr3"] if seq in group_of}
 
-    by_epitope = _by_epitope(positives)
-    group_positives = {group: int(n) for group, n
-                       in positives.groupby("atomic_group_id").size().items()}
     structure = _Structure(
-        units=_placement_units(positives, blocked, exposed_groups, k_epitope),
+        units=_placement_units(positives, blocked["epitope"], exposed_groups),
         exposed_groups=exposed_groups,
-        internal_epitopes=_internal_epitopes(by_epitope, exposed_groups),
-        by_epitope=by_epitope,
-        group_positives=group_positives,
+        internal_epitopes=_internal_epitopes(positives, exposed_groups),
+        group_positives=positives["atomic_group_id"].value_counts().to_dict(),
     )
-    conditions = _necessary_conditions(positives, donors, binders, structure)
-    # Separate a failed necessary condition from an exhausted search.
-    falsified = [c for c in conditions if c["falsified"]]
-    if falsified:
-        raise Infeasible(PROVEN_INFEASIBLE, {
-            "summary": "Failed necessary conditions: " + ", ".join(c["id"] for c in falsified),
-            "falsified_conditions": falsified,
-            "necessary_conditions": conditions,
-            "guarantee": "proven: a required split constraint cannot be satisfied",
-            **_diagnostics(positives, donors, group_of, structure),
-        })
-
-    assignment, search = _search(seed, positives, donors, binders, blocked, structure,
-                                 k_cdr3, k_epitope)
-    if assignment is None:
-        raise Infeasible(SEARCH_EXHAUSTED, {
-            "summary": EXHAUSTED_DIAGNOSIS,
-            "necessary_conditions": conditions,
-            "guarantee": "not proven: the declared search found no legal split",
-            **_diagnostics(positives, donors, group_of, structure),
-            **search,
-        })
-
+    _check_requirements(positives, donors, reference.binders, structure)
+    assignment = _search(positives, donors, reference.binders, blocked, structure)
     positives["split"] = positives["atomic_group_id"].map(assignment)
     donors["split"] = donors["atomic_group_id"].map(assignment)
-    feasibility = {
-        "status": "feasible",
-        "necessary_conditions": conditions,
-        "negative_sampling_precheck": _precheck(positives, donors, binders),
-        "search": search,
-        "guarantee": "a legal split was found and validated",
-    }
-    return Split(
-        positives=positives,
-        donors=donors,
-        groups=pd.DataFrame({"cdr3_canon": sorted(group_of), "atomic_group_id":
-                             [group_of[c] for c in sorted(group_of)]}),
-        feasibility=feasibility,
-    )
-
-
-# candidates and Atomic Groups
+    return Split(positives, donors)
 
 
 def _candidates(ev: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -151,17 +105,15 @@ def _candidates(ev: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         ev.loc[ev["final_positive_eligible"],
                ["entity_id", "cdr3_canon", "epitope_canon", "hla_two_field"]]
         .rename(columns={"hla_two_field": "hla_canon"})
-        .drop_duplicates("entity_id")
         .sort_values(["cdr3_canon", "epitope_canon", "hla_canon", "entity_id"], kind="stable")
         .reset_index(drop=True)
     )
     eligible_donors = ev.loc[ev["as_donor_eligible"], "cdr3_canon"]
     donors = pd.DataFrame({"cdr3_canon": sorted(set(eligible_donors) - {""})})
-    donors["donor_only"] = ~donors["cdr3_canon"].isin(set(positives["cdr3_canon"]))
     return positives, donors
 
 
-def _atomic_groups(sequences: set[str], k: int) -> dict[str, str]:
+def _atomic_groups(sequences: set[str]) -> dict[str, str]:
     """Map receptors to connected components, including donor-only sequences.
 
     Each distinct receptor is one node. Edges join sequences closer than
@@ -169,11 +121,14 @@ def _atomic_groups(sequences: set[str], k: int) -> dict[str, str]:
     """
     nodes = sorted(sequences - {""})
     members: defaultdict[str, list[str]] = defaultdict(list)
-    for seq, component in _components(nodes, neighbor_pairs(nodes, k)).items():
+    edges = neighbor_pairs(nodes, defaults.MIN_CDR3_DISTANCE)
+    for seq, component in _components(nodes, edges).items():
         members[component].append(seq)
-    # The id is derived from the component's own members, so it is stable across runs and
-    # input orderings and is never a row number or a label index (3.2).
-    return {seq: atomic_group_id(group) for group in members.values() for seq in group}
+    result = {}
+    for group in members.values():
+        group_id = atomic_group_id(group)
+        result.update(dict.fromkeys(group, group_id))
+    return result
 
 
 def _components(nodes: list[str], edges: set[tuple[str, str]]) -> dict[str, str]:
@@ -194,18 +149,17 @@ def _components(nodes: list[str], edges: set[tuple[str, str]]) -> dict[str, str]
 
 
 def _placement_units(positives: pd.DataFrame,
-                     blocked: dict[str, set], exposed_groups: set[str],
-                     k_epitope: int) -> dict[str, dict]:
+                     blocked_epitopes: set[str], exposed_groups: set[str]) -> dict[str, dict]:
     """Unit id -> the groups, epitopes and positive count that must share a side.
 
-    Epitopes within `k_epitope` of each other cannot be on opposite sides of the Training /
+    Neighbouring epitopes cannot be on opposite sides of the Training /
     External boundary, and an Atomic Group holding two epitopes' positives ties those
     epitopes together as well. The closure is what the search assigns. `external_eligible`
     records whether the reference history already forbids this unit from External - on either
     axis, since External is strict about both the receptor and the peptide.
     """
     epitopes = sorted(set(positives["epitope_canon"]))
-    blocks = _components(epitopes, neighbor_pairs(epitopes, k_epitope))
+    blocks = _components(epitopes, neighbor_pairs(epitopes, defaults.MIN_EPITOPE_DISTANCE))
     # one group may hold positives of several epitopes: link those epitopes' blocks
     group_blocks: defaultdict[str, set[str]] = defaultdict(set)
     for group, epitope in zip(positives["atomic_group_id"], positives["epitope_canon"]):
@@ -216,7 +170,7 @@ def _placement_units(positives: pd.DataFrame,
 
     units: dict[str, dict] = {}
     for group, found in sorted(group_blocks.items()):
-        unit = unit_of_block[sorted(found)[0]]
+        unit = unit_of_block[min(found)]
         units.setdefault(unit, {"groups": set(), "epitopes": set(), "positives": 0})
         units[unit]["groups"].add(group)
     for epitope, count in positives["epitope_canon"].value_counts().items():
@@ -224,109 +178,59 @@ def _placement_units(positives: pd.DataFrame,
         data["epitopes"].add(epitope)
         data["positives"] += int(count)
     for data in units.values():
-        exposed_epitopes = data["epitopes"] & blocked["epitope"]
+        exposed_epitopes = data["epitopes"] & blocked_epitopes
         exposed = data["groups"] & exposed_groups
         data["external_eligible"] = not exposed_epitopes and not exposed
-        data["external_blocked_by"] = {
-            "epitope_exposed_in_reference_development": sorted(exposed_epitopes),
-            "atomic_groups_with_an_exposed_cdr3": sorted(exposed),
-        }
     return units
 
 
-def _internal_epitopes(by_epitope: dict[str, dict[str, int]],
-                       exposed_groups: set[str]) -> set[str]:
-    """An internal epitope needs one training group and one movable group.
-
-    A group confined to training by a reference hit still provides an anchor.
-    """
-    return {epitope for epitope, groups in by_epitope.items()
-            if len(groups) >= 2 and set(groups) - exposed_groups}
+def _internal_epitopes(positives: pd.DataFrame, exposed_groups: set[str]) -> set[str]:
+    """Require a movable receptor group and a separate training anchor."""
+    groups = positives.groupby("epitope_canon")["atomic_group_id"]
+    return {epitope for epitope, ids in groups
+            if ids.nunique() >= 2 and set(ids) - exposed_groups}
 
 
-# Necessary conditions for nonempty splits and legal negative donors
-
-
-def _necessary_conditions(positives: pd.DataFrame, donors: pd.DataFrame, binders: Binders,
-                          structure: _Structure) -> list[dict]:
-    """Impossibility proofs for the fixed one-positive minimum.
-
-    External takes whole units. With only one eligible unit, removing it must
-    leave an internal epitope with a training anchor. Units partition epitopes,
-    so removing one cannot affect another unit's anchors. Reference-confined
-    groups still provide training anchors.
-    """
+def _check_requirements(positives: pd.DataFrame, donors: pd.DataFrame, binders: Binders,
+                        structure: _Structure) -> None:
+    """Check necessary conditions before the bounded search."""
     eligible = [u for u in structure.units.values() if u["external_eligible"]]
-    external = set().union(*(u["epitopes"] for u in eligible))
     internal = structure.internal_epitopes
     required = len(SPLITS) * defaults.MIN_POSITIVES_PER_SPLIT
-    return [
-        _condition("N1", "no eligible external epitope", not external, {
-            "candidate_epitopes": sorted(external),
-            "units_blocked_from_external": {
-                unit: data["external_blocked_by"] for unit, data in structure.units.items()
-                if not data["external_eligible"]},
-        }),
-        _condition("N2", "no internal epitope with a training anchor", not internal, {
-            "candidate_epitopes": sorted(internal),
-            "groups_per_epitope": {e: len(groups) for e, groups in structure.by_epitope.items()},
-        }),
-        _condition("N3", "too few positives", len(positives) < required,
-                   {"eligible_positive_samples": len(positives), "required": required}),
-        _condition("N4", "external would take all internal epitopes",
-                   len(eligible) == 1 and bool(internal) and internal <= external,
-                   {"shared_epitopes": sorted(internal & external)}),
-        _n6(positives, set(donors["cdr3_canon"]), binders),
-    ]
-
-
-def _condition(ident: str, statement: str, falsified: bool, evidence: dict) -> dict:
-    return {"id": ident, "statement": statement, "falsified": bool(falsified),
-            "evidence": evidence}
-
-
-def _by_epitope(positives: pd.DataFrame) -> dict[str, dict[str, int]]:
-    """Count positives per epitope and receptor group."""
-    counts = positives.groupby(["epitope_canon", "atomic_group_id"]).size()
-    found: defaultdict[str, dict[str, int]] = defaultdict(dict)
-    for (epitope, group), n in counts.items():
-        found[epitope][group] = int(n)
-    return dict(found)
-
-
-def _n6(positives: pd.DataFrame, all_donors: set[str], binders: Binders) -> dict:
-    """Check whether any epitope lacks a legal donor even across the full pool."""
-    empty = []
+    issues = []
+    if not eligible:
+        issues.append("no eligible external_test epitope remains after reference and receptor "
+                      "group exclusion. Provide additional unexposed user data.")
+    if not internal:
+        issues.append("internal_test needs a train epitope with a separate unexposed "
+                      "receptor group. Provide more independent user receptors.")
+    if len(positives) < required:
+        issues.append(f"need at least {required} eligible positives across three splits.")
+    pool = set(donors["cdr3_canon"])
     for epitope in sorted(set(positives["epitope_canon"])):
-        if all_donors <= binders[epitope]:
-            empty.append({"epitope": epitope,
-                          "eligible_donors": len(all_donors),
-                          "known_binders_excluded": len(all_donors)})
-    return _condition(
-        "N6", "an epitope whose legal donor set (`AllEligibleDonors \\ Binders(E)`) is "
-              "empty: its positives can get no negative under any split",
-        falsified=bool(empty),
-        evidence={"epitopes_without_a_legal_donor": empty,
-                  "eligible_donors": len(all_donors)},
-    )
+        if pool <= binders[epitope]:
+            issues.append(f"no eligible negative donor for {epitope}. "
+                          "Provide more unrelated user receptors.")
+            break
+    # External takes whole units. Its only possible unit cannot consume
+    # every epitope that could anchor an internal test.
+    if len(eligible) == 1 and internal and internal <= eligible[0]["epitopes"]:
+        issues.append("too few independent receptor groups to satisfy both test sets. "
+                      "Provide more unexposed receptors and epitopes.")
+    if issues:
+        raise Infeasible(" ".join(issues))
 
 
-# the search
+def _search(positives: pd.DataFrame, donors: pd.DataFrame, binders: Binders,
+            blocked: dict[str, set[str]], structure: _Structure) -> dict[str, str]:
+    """Alternate ratio-guided attempts with retries informed by donor shortages.
 
-
-def _search(split_seed: int, positives: pd.DataFrame,
-            donors: pd.DataFrame, binders: Binders, blocked: dict[str, set], structure: _Structure,
-            k_cdr3: int, k_epitope: int) -> tuple[dict[str, str] | None, dict]:
-    """Deterministic greedy construction with a bounded number of restarts.
-
-    Every attempt passes the same validation gate, so a restart can only change which legal
-    split is committed - never whether a constraint holds. Alternate ratio-guided
-    attempts with retries informed by observed donor shortages.
+    Every distinct candidate must pass the same isolation and capacity checks.
     """
-    seed = _subseed(split_seed)
-    seen: set[tuple] = set()
-    tried = 0
-    best = None
+    # Preserve the split seed prefix so existing datasets reproduce exactly.
+    seed = hashlib.sha256(f"stage2:{defaults.SEED}".encode()).hexdigest()
+    seen = set()
+    best_score, closest = None, []
     retry = {}
     for attempt in range(MAX_SPLIT_ATTEMPTS):
         assignment = _greedy(positives, donors, binders, structure, seed, attempt,
@@ -335,32 +239,14 @@ def _search(split_seed: int, positives: pd.DataFrame,
         if signature in seen:
             continue
         seen.add(signature)
-        tried += 1
-        violations = _violations(positives, donors, assignment, binders,
-                                 blocked, k_cdr3, k_epitope)
+        violations = _violations(positives, donors, assignment, binders, blocked)
         if not violations:
-            return assignment, {
-                "attempts": tried,
-                "scope": _scope(structure.units),
-                "stop_reason": "a legal split was found and validated",
-            }
+            return assignment
         retry = _retry_sizes(violations, assignment, structure)
-        shortfall = sum(v.get("shortfall", 0) for v in violations)
-        score = (len(violations), shortfall, tried)
-        if best is None or score < best[0]:
-            best = (score, {"attempt": tried, "violated_constraints": violations})
-    # Neither wording may suggest the space of legal splits was enumerated: what ran out is
-    # this algorithm's own supply of candidates.
-    stop = (f"attempt budget exhausted after {MAX_SPLIT_ATTEMPTS} distinct candidates"
-            if tried == MAX_SPLIT_ATTEMPTS else
-            f"the {MAX_SPLIT_ATTEMPTS} seeded restarts produced no further distinct "
-            f"candidate assignment, so the search stopped at {tried}")
-    return None, {
-        "attempts": tried,
-        "scope": _scope(structure.units),
-        "stop_reason": stop,
-        "closest_attempt": best[1] if best else None,
-    }
+        score = (len(violations), sum(v.get("shortfall", 0) for v in violations))
+        if best_score is None or score < best_score:
+            best_score, closest = score, violations
+    raise SearchExhausted(len(seen), closest)
 
 
 def _retry_sizes(violations: list[dict], assignment: dict[str, str],
@@ -378,32 +264,6 @@ def _retry_sizes(violations: list[dict], assignment: dict[str, str],
         if split in sizes:
             sizes[split] += count
     return sizes
-
-
-def _scope(units: dict[str, dict]) -> dict:
-    """What the search was allowed to vary, so a reader can tell how wide it was."""
-    return {
-        "strategy": "deterministic greedy with seeded restarts and donor shortage retries",
-        "max_attempts": MAX_SPLIT_ATTEMPTS,
-        "placement_units": len(units),
-        "units_eligible_for_external": sum(1 for u in units.values()
-                                           if u["external_eligible"]),
-        "varied": ["which units are offered to External first",
-                   "which groups are offered to Internal first",
-                   "preferred split sizes after donor shortages"],
-        "never_varied": ["isolation thresholds", "Atomic Group membership",
-                         "eligibility decisions", "the reference history",
-                         "the within-split donor count check"],
-        # A target ratio never overrides a hard constraint.
-        "guards": ["a unit whose placement would leave Training or Internal unable to meet a "
-                   "hard minimum is skipped, not taken",
-                   "all candidates must satisfy the same within-split donor checks"],
-    }
-
-
-def _subseed(split_seed: int) -> str:
-    """Derive a reproducible seed for split search, independent of sampling."""
-    return hashlib.sha256(f"stage2:{split_seed}".encode("utf-8")).hexdigest()
 
 
 def _rank(keys: list[str], seed: str, attempt: int) -> dict[str, int]:
@@ -563,7 +423,7 @@ class _DonorGap:
 
     Adding donor-only groups grows the pool without changing demand.
     Maintain the known-binder overlap incrementally, then recompute
-    these counts independently in _precheck before accepting the split.
+    these counts independently in _violations before accepting the split.
     """
 
     demand: list[tuple[str, int]]   # (epitope, k_{S,p}) for each pMHC with positives here
@@ -620,8 +480,8 @@ def _binder_epitopes(binders: Binders) -> dict[str, set[str]]:
 
 
 def _violations(positives: pd.DataFrame, donors: pd.DataFrame,
-                assignment: dict[str, str], binders: Binders, blocked: dict[str, set],
-                k_cdr3: int, k_epitope: int) -> list[dict]:
+                assignment: dict[str, str], binders: Binders,
+                blocked: dict[str, set[str]]) -> list[dict]:
     """Recheck isolation and donor availability directly from a proposed assignment."""
     pos = positives.assign(split=positives["atomic_group_id"].map(assignment))
     don = donors.assign(split=donors["atomic_group_id"].map(assignment))
@@ -629,145 +489,49 @@ def _violations(positives: pd.DataFrame, donors: pd.DataFrame,
     epitopes = {s: set(by_split[s]["epitope_canon"]) for s in SPLITS}
     out = []
 
-    # No Atomic Group may straddle two splits, donor-only receptors included.
-    for frame, what in ((pos, "positive"), (don, "donor")):
-        straddling = frame.groupby("atomic_group_id")["split"].nunique()
-        for group in sorted(straddling[straddling > 1].index):
-            out.append({"constraint": "atomic_group_not_split", "subject": what,
-                        "atomic_group_id": group,
-                        "splits": sorted(set(frame.loc[frame["atomic_group_id"] == group,
-                                                       "split"]))})
-    if don["split"].isna().any():
-        out.append({"constraint": "every_donor_is_allocated",
-                    "donors": sorted(don.loc[don["split"].isna(), "cdr3_canon"])})
+    # Every row must have a valid assignment, including unused donors.
+    # Mapping by group assigns all members together by construction.
+    if not pos["split"].isin(SPLITS).all() or not don["split"].isin(SPLITS).all():
+        out.append({"constraint": "missing_split"})
 
     # Internal's epitopes must appear exactly in Training.
-    unseen = sorted(epitopes["internal_test"] - epitopes["train"])
-    if unseen:
-        out.append({"constraint": "internal_epitope_seen_in_training", "epitopes": unseen})
+    if not epitopes["internal_test"] <= epitopes["train"]:
+        out.append({"constraint": "internal_epitope_seen_in_training"})
 
     # External's epitopes must be isolated from Training's, exactly and by neighbour.
-    near = cross_pairs(epitopes["external_test"], epitopes["train"], k_epitope)
+    near = cross_pairs(epitopes["external_test"], epitopes["train"], defaults.MIN_EPITOPE_DISTANCE)
     if near:
-        out.append({"constraint": "external_epitope_isolated_from_training",
-                    "min_allowed_distance": k_epitope, "pairs": sorted(near)})
+        out.append({"constraint": "external_epitope_isolated_from_training"})
 
     # Check every pair of splits, including unused donor receptors.
     cdr3 = {s: set(by_split[s]["cdr3_canon"]) | set(don.loc[don["split"] == s, "cdr3_canon"])
             for s in SPLITS}
-    for left, right in CDR3_ISOLATED_PAIRS:
-        pairs = cross_pairs(cdr3[left], cdr3[right], k_cdr3)
+    for left, right in combinations(SPLITS, 2):
+        pairs = cross_pairs(cdr3[left], cdr3[right], defaults.MIN_CDR3_DISTANCE)
         if pairs:
-            out.append({"constraint": "cdr3_isolated_between_splits", "splits": [left, right],
-                        "min_allowed_distance": k_cdr3, "pairs": sorted(pairs)})
+            out.append({"constraint": "cdr3_isolated_between_splits"})
 
-    # Exact triplet and TCR-epitope are forbidden against Training in both.
+    # Both tests exclude reference receptors. Only external excludes reference peptides.
     for split in ("internal_test", "external_test"):
-        shared_triplet = set(by_split[split]["entity_id"]) & set(by_split["train"]["entity_id"])
-        shared_pair = set(zip(by_split[split]["cdr3_canon"], by_split[split]["epitope_canon"])) \
-            & set(zip(by_split["train"]["cdr3_canon"], by_split["train"]["epitope_canon"]))
-        if shared_triplet:
-            out.append({"constraint": "exact_triplet_not_shared_with_training",
-                        "split": split, "entity_ids": sorted(shared_triplet)})
-        if shared_pair:
-            out.append({"constraint": "tcr_epitope_not_shared_with_training",
-                        "split": split, "pairs": sorted(shared_pair)})
-
-    # Both tests exclude reference receptors and their neighbours.
-    # Only the external test excludes reference epitopes.
-    for split in ("internal_test", "external_test"):
-        found = sorted(cdr3[split] & blocked["cdr3"])
-        if found:
-            out.append({
-                "constraint": f"{split.removesuffix('_test')}_cdr3_unseen_in_reference"
-                              "_development",
-                "split": split, "cdr3": found})
-    exposed_epitopes = sorted(epitopes["external_test"] & blocked["epitope"])
-    if exposed_epitopes:
-        out.append({"constraint": "external_epitope_unseen_in_reference_development",
-                    "epitope": exposed_epitopes})
+        if cdr3[split] & blocked["cdr3"]:
+            out.append({"constraint": "reference_receptor_overlap", "split": split})
+    if epitopes["external_test"] & blocked["epitope"]:
+        out.append({"constraint": "reference_epitope_overlap"})
 
     # A ratio target cannot justify an empty split.
     for split in SPLITS:
         missing = defaults.MIN_POSITIVES_PER_SPLIT - len(by_split[split])
         if missing > 0:
             out.append({"constraint": "min_positives_per_split", "split": split,
-                        "have": int(len(by_split[split])),
-                        "required": defaults.MIN_POSITIVES_PER_SPLIT, "shortfall": int(missing)})
+                        "shortfall": missing})
 
     # Each positive needs a distinct legal donor within its peptide and HLA.
-    for row in _precheck(pos, don, binders)["per_pmhc"]:
-        if not row["satisfied"]:
-            out.append({"constraint": "negative_sampling_feasibility", **row,
-                        "shortfall": row["k"] - row["legal_donors"]})
-    return out
-
-
-def _precheck(positives: pd.DataFrame, donors: pd.DataFrame, binders: Binders) -> dict:
-    """Compare target counts with available donors after known-binder exclusion.
-
-    This criterion is sufficient for a fixed allocation because different
-    targets may reuse donors. It cannot decide whether another split exists.
-    """
-    rows = []
-    for split in SPLITS:
-        pool = set(donors.loc[donors["split"] == split, "cdr3_canon"])
-        in_split = positives[positives["split"] == split]
-        for (epitope, hla), group in in_split.groupby(["epitope_canon", "hla_canon"]):
+    for split, rows in by_split.items():
+        pool = set(don.loc[don["split"] == split, "cdr3_canon"])
+        for (epitope, hla), k in rows.groupby(["epitope_canon", "hla_canon"]).size().items():
             legal = len(pool) - len(pool & binders[epitope])
-            rows.append({"split": split, "epitope": epitope, "hla": hla,
-                         "k": int(len(group)), "donor_pool": len(pool),
-                         "legal_donors": legal, "satisfied": legal >= len(group)})
-    rows.sort(key=lambda r: (SPLITS.index(r["split"]), r["epitope"], r["hla"]))
-    return {"criterion": "|D_S \\ Binders(E_p)| >= k_{S,p}",
-            "satisfied": all(r["satisfied"] for r in rows),
-            "per_pmhc": rows}
-
-
-# diagnostics for an infeasible run
-
-
-def _diagnostics(positives: pd.DataFrame, donors: pd.DataFrame, group_of: dict[str, str],
-                 structure: _Structure) -> dict:
-    """Explain which groups and placement constraints limited the search."""
-    units = structure.units
-    return {
-        "atomic_groups": _atomic_group_summary(positives, group_of),
-        "placement_units": {
-            "count": len(units),
-            "positives_per_unit": {unit: data["positives"]
-                                   for unit, data in sorted(units.items())},
-            "eligible_for_external": sorted(u for u, d in units.items()
-                                            if d["external_eligible"]),
-            "blocked_from_external": {unit: data["external_blocked_by"]
-                                      for unit, data in sorted(units.items())
-                                      if not data["external_eligible"]},
-        },
-        # Any reference hit confines the whole receptor group to training.
-        "atomic_groups_confined_to_training": sorted(structure.exposed_groups),
-        "eligible_positive_samples": int(len(positives)),
-        "eligible_donors": int(len(donors)),
-    }
-
-
-def _atomic_group_summary(positives: pd.DataFrame, group_of: dict[str, str]) -> dict:
-    """Summarize group sizes and the targets in the largest component."""
-    sizes = Counter(Counter(group_of.values()).values())
-    members: defaultdict[str, set[str]] = defaultdict(set)
-    for seq, group in group_of.items():
-        members[group].add(seq)
-    largest = max(members, key=lambda g: (len(members[g]), g)) if members else ""
-    in_largest = positives[positives["cdr3_canon"].isin(members[largest])] if largest \
-        else positives.iloc[:0]
-    return {
-        "count": len(members),
-        "size_distribution": {str(size): int(n) for size, n in sorted(sizes.items())},
-        "largest": {
-            "atomic_group_id": largest,
-            "size": len(members[largest]) if largest else 0,
-            "share_of_sequences": round(len(members[largest]) / len(group_of), 4)
-            if group_of else 0.0,
-            "epitopes": sorted(set(in_largest["epitope_canon"])),
-            "hla": sorted(set(in_largest["hla_canon"])),
-        },
-    }
+            if legal < k:
+                out.append({"constraint": "negative_sampling_feasibility", "split": split,
+                            "epitope": epitope, "hla": hla, "k": k,
+                            "legal_donors": legal, "shortfall": k - legal})
+    return out

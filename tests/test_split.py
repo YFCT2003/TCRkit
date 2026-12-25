@@ -1,21 +1,12 @@
 """Isolation, donor allocation and bounded split search over user CSVs."""
-from collections import Counter
 
 import pytest
 
 from tcrkit import readers
 from tcrkit.cleaning import clean_user
+from tcrkit.defaults import SPLITS
 from tcrkit.reference import build_reference
-from tcrkit.split import (
-    MAX_SPLIT_ATTEMPTS,
-    PROVEN_INFEASIBLE,
-    SEARCH_EXHAUSTED,
-    SPLITS,
-    Infeasible,
-    plan_csv_split,
-)
-
-pytestmark = pytest.mark.stage
+from tcrkit.split import MAX_SPLIT_ATTEMPTS, Infeasible, SearchExhausted, plan_csv_split
 
 
 def row(cdr3, epitope, hla="HLA-A*02:01", label=1):
@@ -73,8 +64,8 @@ def infeasible(mini):
     return raised.value
 
 
-def falsified(error):
-    return {c["id"] for c in error.evidence["falsified_conditions"]}
+def group_ids(plan):
+    return plan.donors.set_index("cdr3_canon")["atomic_group_id"]
 
 
 @pytest.fixture
@@ -95,7 +86,7 @@ def test_the_same_canonical_cdr3_is_always_one_group(mini):
     """Duplicate observations of a normalized receptor share one group."""
     write_corpus(mini, [*FEASIBLE_CORPUS, row("CASSLAPGATNEKLFF", "GILGFVFTL")])
     sp = planned(mini)
-    groups = sp.groups.set_index("cdr3_canon")["atomic_group_id"]
+    groups = group_ids(sp)
     assert groups.index.is_unique                     # one node per canonical sequence
     repeated = sp.positives[sp.positives["cdr3_canon"] == "CASSLAPGATNEKLFF"]
     assert repeated["atomic_group_id"].nunique() == 1
@@ -112,7 +103,7 @@ def test_sequences_closer_than_the_threshold_form_one_indivisible_group(mini):
         row("CASSYYYYYYYYF", "NLVPMVATV"),
     ])
     sp = planned(mini)
-    chain = sp.groups[sp.groups["cdr3_canon"].str.startswith("CASSLRGNEQ")]
+    chain = sp.donors[sp.donors["cdr3_canon"].str.startswith("CASSLRGNEQ")]
     assert len(chain) == 3 and chain["atomic_group_id"].nunique() == 1
     assert (sp.positives.groupby("atomic_group_id")["split"].nunique() == 1).all()
 
@@ -130,7 +121,7 @@ def test_an_atomic_group_never_straddles_two_splits(sp):
 def test_donor_only_receptors_are_in_the_graph_and_allocated(sp):
     """Donor-only CDR3beta take part in the graph and the allocation, and each
     donor actually used belongs to exactly one split."""
-    donor_only = sp.donors[sp.donors["donor_only"]]
+    donor_only = sp.donors[~sp.donors["cdr3_canon"].isin(sp.positives["cdr3_canon"])]
     assert len(donor_only) == len(DONOR_ROWS)
     assert donor_only["atomic_group_id"].notna().all()
     assert donor_only["split"].isin(SPLITS).all()
@@ -148,16 +139,17 @@ def test_every_record_carries_its_atomic_group_id(sp):
     """Keep group membership on the in-memory positive and donor plans."""
     assert sp.positives["atomic_group_id"].notna().all()
     assert sp.donors["atomic_group_id"].notna().all()
-    assert set(sp.groups["cdr3_canon"]) == set(sp.positives["cdr3_canon"]) | set(
-        sp.donors["cdr3_canon"])
+    assert set(sp.positives["cdr3_canon"]) <= set(sp.donors["cdr3_canon"])
+    assert group_ids(sp).index.is_unique
+    assert sp.positives["cdr3_canon"].map(group_ids(sp)).equals(sp.positives["atomic_group_id"])
 
 
 def test_the_group_id_is_derived_from_its_members_not_from_an_ordering(mini):
     """A stable identifier, so permuting the input rows does not rename a group."""
     rows = write_corpus(mini, FEASIBLE_CORPUS)
-    first = planned(mini).groups.set_index("cdr3_canon")["atomic_group_id"].to_dict()
+    first = group_ids(planned(mini)).to_dict()
     write_corpus(mini, list(reversed(rows)), donors=False)
-    assert planned(mini).groups.set_index("cdr3_canon")["atomic_group_id"].to_dict() == first
+    assert group_ids(planned(mini)).to_dict() == first
 
 
 # the three splits' conditions
@@ -217,38 +209,28 @@ def test_a_contested_unit_is_left_to_internal_when_all_else_is_equal(mini):
     assert sorted({"GILGFVFTL", "LLWNGPMAV", "NLVPMVATV"})[0] == "GILGFVFTL"
 
 
-def test_the_closed_form_criterion_is_recomputed_for_the_committed_split(sp):
-    """Every target has at least as many distinct legal donors as positives."""
-    precheck = sp.feasibility["negative_sampling_precheck"]
-    assert precheck["satisfied"] and precheck["per_pmhc"]
-    for entry in precheck["per_pmhc"]:
-        assert entry["legal_donors"] >= entry["k"]
-    # every committed positive is covered, by exactly one (split, pMHC) entry
-    covered = Counter((e["split"], e["epitope"], e["hla"]) for e in precheck["per_pmhc"])
-    assert all(n == 1 for n in covered.values())
-    assert set(covered) == set(zip(sp.positives["split"], sp.positives["epitope_canon"],
-                                   sp.positives["hla_canon"]))
-    assert sum(e["k"] for e in precheck["per_pmhc"]) == len(sp.positives)
+def test_donor_capacity_for_every_placed_target(sp):
+    """Check actual allocations independently of the search's feasibility calculation."""
+    known = {(row.cdr3_canon, row.epitope_canon) for row in sp.positives.itertuples()}
+    for (split, peptide, _), rows in sp.positives.groupby(["split", "epitope_canon", "hla_canon"]):
+        pool = set(sp.donors.loc[sp.donors.split == split, "cdr3_canon"])
+        assert len({c for c in pool if (c, peptide) not in known}) >= len(rows)
 
 
-def test_a_candidate_failing_the_criterion_is_not_committed(mini):
-    """The criterion is rechecked for every candidate before it is committed, so
-    no committed split can fail it - even where donors are scarce."""
-    write_corpus(mini, [
-        row("CASSLAPGATNEKLFF", "GILGFVFTL"), row("CASSWWWWWWWWF", "GILGFVFTL"),
-        row("CASSYYYYYYYYF", "NLVPMVATV"),
-    ], donors=True)
-    sp = planned(mini)
-    for entry in sp.feasibility["negative_sampling_precheck"]["per_pmhc"]:
-        assert entry["satisfied"] and entry["legal_donors"] >= entry["k"]
+def test_no_donor_for_a_peptide_even_across_splits(mini):
+    # No receptor can donate to its sole known peptide.
+    write_corpus(mini, [row("CASSWWWWWWWWF", "GILGFVFTL"),
+                        row("CASSYYYYYYYYF", "GILGFVFTL"),
+                        row("CASSQQQQQQQQF", "GILGFVFTL")], donors=False)
+    error = infeasible(mini)
+    assert "no eligible negative donor for GILGFVFTL" in str(error)
 
 
 # Necessary conditions for the three splits
 
 
-def test_n1_external_has_no_candidate_epitope(mini):
-    """N1: every epitope is exposed in the reference training set, so no
-    epitope can carry External at all."""
+def test_external_has_no_candidate_epitope(mini):
+    """Every peptide occurs in the reference training set."""
     write_corpus(mini, [
         row("CASSLAPGATNEKLFF", "GILGFVFTL"), row("CASSWWWWWWWWF", "GILGFVFTL"),
         row("CASSYYYYYYYYF", "NLVPMVATV"), row("CASSTTTTTTTTF", "NLVPMVATV"),
@@ -257,48 +239,39 @@ def test_n1_external_has_no_candidate_epitope(mini):
                                  row("CASSVVVVVVVVF", "NLVPMVATV"),
                                  row("CASSDDDDDDDDF", "NLVPMVATVK")])
     error = infeasible(mini)
-    assert error.code == PROVEN_INFEASIBLE and "N1" in falsified(error)
-    evidence = next(c for c in error.evidence["falsified_conditions"] if c["id"] == "N1")
-    assert evidence["evidence"]["candidate_epitopes"] == []
-    assert evidence["evidence"]["units_blocked_from_external"]       # locatable
+    assert not isinstance(error, SearchExhausted)
+    assert "no eligible external_test epitope" in str(error)
 
 
-def test_n2_internal_has_no_candidate_epitope(mini):
-    """N2: each epitope sits in a single Atomic Group, so none can be in Training and
-    Internal at once - no epitope can satisfy the seen condition."""
+def test_internal_has_no_candidate_epitope(mini):
+    """No epitope has separate groups for training and internal testing."""
     write_corpus(mini, [row("CASSLAPGATNEKLFF", "GILGFVFTL"),
                         row("CASSWWWWWWWWF", "NLVPMVATV"),
                         row("CASSYYYYYYYYF", "LLWNGPMAV")])
     error = infeasible(mini)
-    assert error.code == PROVEN_INFEASIBLE and "N2" in falsified(error)
-    evidence = next(c for c in error.evidence["falsified_conditions"] if c["id"] == "N2")
-    assert evidence["evidence"]["candidate_epitopes"] == []
-    assert set(evidence["evidence"]["groups_per_epitope"]) == {"GILGFVFTL", "NLVPMVATV",
-                                                               "LLWNGPMAV"}
+    assert not isinstance(error, SearchExhausted)
+    assert "internal_test needs a train epitope" in str(error)
 
 
-def test_n3_fewer_positives_than_the_minimums_require(mini):
-    """N3: the eligible positives cannot fill three splits' `min_positives_per_split`."""
+def test_fewer_positives_than_the_minimums_require(mini):
+    """Each of the three splits needs at least one positive."""
     write_corpus(mini, [row("CASSLAPGATNEKLFF", "GILGFVFTL"),
                         row("CASSWWWWWWWWF", "GILGFVFTL")])
     error = infeasible(mini)
-    assert error.code == PROVEN_INFEASIBLE and "N3" in falsified(error)
-    evidence = next(c for c in error.evidence["falsified_conditions"] if c["id"] == "N3")
-    assert evidence["evidence"] == {"eligible_positive_samples": 2, "required": 3}
+    assert not isinstance(error, SearchExhausted)
+    assert "need at least 3 eligible positives" in str(error)
 
 
-def test_n4_one_group_is_demanded_by_two_mutually_exclusive_conditions(mini):
-    """N4: the only unit that can carry External is also the only source of an epitope seen
-    in Training, so one Atomic Group would have to be unseen and seen at once."""
+def test_one_group_is_demanded_by_two_mutually_exclusive_conditions(mini):
+    """The sole external unit would consume every possible internal anchor."""
     write_corpus(mini, [
         row("CASSLAPGATNEKLFF", "GILGFVFTL"), row("CASSWWWWWWWWF", "GILGFVFTL"),
         row("CASSYYYYYYYYF", "NLVPMVATV"),
     ], donors=False)
     write_reference(mini, train=[row("CASSYYYYYYYYF", "NLVPMVATV")])
     error = infeasible(mini)
-    assert error.code == PROVEN_INFEASIBLE and "N4" in falsified(error)
-    evidence = next(c for c in error.evidence["falsified_conditions"] if c["id"] == "N4")
-    assert evidence["evidence"]["shared_epitopes"] == ["GILGFVFTL"]
+    assert not isinstance(error, SearchExhausted)
+    assert "too few independent receptor groups" in str(error)
 
 
 def test_a_group_confined_to_training_is_still_its_epitopes_training_anchor(mini):
@@ -312,15 +285,13 @@ def test_a_group_confined_to_training_is_still_its_epitopes_training_anchor(mini
     assert placed["CASSWWWWWWWWF"] == "train"          # the exposed group, confined
     assert placed["CASSLAPGATNEKLFF"] == "internal_test"   # its epitope is still seen
     assert placed["CASSYYYYYYYYF"] == "external_test"
-    assert not any(c["falsified"] for c in sp.feasibility["necessary_conditions"])
 
 
 def exhausted(mini):
     """A corpus with no legal split whose infeasibility no necessary condition proves.
 
-    GILGFVFTL sits in two Atomic Groups, so N2 holds, and each epitope does have a legal
-    donor somewhere, so N6 holds - but the only receptors available are each other's known
-    binders, so every assignment leaves a split short of legal donors.
+    Each peptide has a possible donor somewhere, but each split must have
+    one positive and contains only its own receptor.
     """
     write_corpus(mini, [
         row("CASSLAPGATNEKLFF", "GILGFVFTL"), row("CASSWWWWWWWWF", "GILGFVFTL"),
@@ -330,78 +301,37 @@ def exhausted(mini):
 
 
 def test_search_exhausted_is_not_a_proof(mini):
-    """No necessary condition was falsified, so the verdict is the unproven one."""
     error = exhausted(mini)
-    assert error.code == SEARCH_EXHAUSTED
-    assert not any(c["falsified"] for c in error.evidence["necessary_conditions"])
-    assert error.evidence["guarantee"].startswith("not proven")
+    assert isinstance(error, SearchExhausted)
+    assert "A valid split may still exist" in str(error)
 
 
-def test_search_exhausted_reports_attempts_scope_stop_reason_and_closest_miss(mini):
-    """The report must say how many splits were tried, how wide the search was,
-    why it stopped, and which constraints the closest attempt violated."""
-    evidence = exhausted(mini).evidence
-    assert 1 <= evidence["attempts"] <= MAX_SPLIT_ATTEMPTS
-    assert evidence["stop_reason"]
-    assert evidence["scope"]["max_attempts"] == MAX_SPLIT_ATTEMPTS
-    assert "isolation thresholds" in evidence["scope"]["never_varied"]
-    closest = evidence["closest_attempt"]
-    assert closest["violated_constraints"]
-    assert all(v["constraint"] for v in closest["violated_constraints"])
+def test_search_exhausted_reports_closest_donor_shortage(mini):
+    message = str(exhausted(mini))
+    assert "Closest attempt" in message
+    assert "GILGFVFTL" in message and "HLA-A*02:01" in message
+    assert "needs 1 negative donor, found 0" in message
 
 
-def test_search_exhausted_never_claims_that_no_split_exists(mini):
-    """The wording must not read as a proof of non-existence."""
-    evidence = exhausted(mini).evidence
-    text = " ".join(str(v) for v in evidence.values()).lower()
-    for forbidden in ("no feasible split exists", "proven infeasible", "no legal split exists",
-                      "proved infeasible", "impossible"):
-        assert forbidden not in text
-    assert "not a result about whether a legal split exists" in evidence["summary"]
+def test_duplicate_candidate_assignments_are_not_counted_twice(mini):
+    error = exhausted(mini)
+    assert 1 <= error.attempts < MAX_SPLIT_ATTEMPTS
+    assert f"{error.attempts} distinct" in str(error)
 
 
-def test_the_search_stops_when_no_further_candidate_can_be_produced(mini):
-    """Duplicate assignments are not retried, so a corpus with few distinct
-    candidates stops on the candidate space rather than burning the budget."""
-    evidence = exhausted(mini).evidence
-    assert evidence["attempts"] < MAX_SPLIT_ATTEMPTS
-    assert "no further distinct candidate assignment" in evidence["stop_reason"]
-    # and it says whose supply ran out - not that the legal splits were enumerated
-    assert "restarts" in evidence["stop_reason"]
-
-
-@pytest.mark.parametrize("verdict", [PROVEN_INFEASIBLE, SEARCH_EXHAUSTED])
-def test_both_verdicts_carry_the_component_diagnostics(mini, verdict):
-    """Both failure modes identify the largest group and the unmet constraints."""
-    if verdict == SEARCH_EXHAUSTED:
-        error = exhausted(mini)
-        unsatisfied = error.evidence["closest_attempt"]["violated_constraints"]
-    else:
-        # N2: every epitope sits in a single Atomic Group, the first two sequences being
-        # neighbours and therefore one component - which is also the largest one.
-        write_corpus(mini, [row("CASSLRGNEQFF", "GILGFVFTL"),
-                            row("CASSLRGNEQYF", "GILGFVFTL"),
-                            row("CASSWWWWWWWWF", "NLVPMVATV"),
-                            row("CASSYYYYYYYYF", "LLWNGPMAV")])
-        error = infeasible(mini)
-        unsatisfied = error.evidence["falsified_conditions"]
-    assert error.code == verdict
-    groups = error.evidence["atomic_groups"]
-    assert groups["count"] > 0 and groups["size_distribution"]
-    assert groups["largest"]["size"] > 0 and 0 < groups["largest"]["share_of_sequences"] <= 1
-    assert groups["largest"]["epitopes"] and groups["largest"]["hla"]
-    assert error.evidence["placement_units"]["count"] > 0
-    assert error.evidence["eligible_positive_samples"] > 0
-    assert unsatisfied and all(isinstance(item, dict) for item in unsatisfied)
+def test_search_failure_does_not_depend_on_input_order(mini):
+    first = exhausted(mini)
+    write_corpus(mini, list(reversed(FEASIBLE_CORPUS)), donors=False)
+    second = infeasible(mini)
+    assert isinstance(second, SearchExhausted)
+    assert str(first) == str(second)
 
 
 def test_the_same_input_and_seed_give_the_same_split(feasible):
-    """Identical inputs, configuration and seed produce an equivalent product."""
+    """Identical inputs and seed produce an equivalent product."""
     first, second = planned(feasible), planned(feasible)
     assert first.positives.equals(second.positives)
     assert first.donors.equals(second.donors)
-    assert first.groups.equals(second.groups)
-    assert first.feasibility["search"] == second.feasibility["search"]
 
 
 def test_permuting_the_input_rows_does_not_change_the_split(mini):
@@ -412,7 +342,6 @@ def test_permuting_the_input_rows_does_not_change_the_split(mini):
     second = planned(mini)
     assert first.positives.equals(second.positives)
     assert first.donors.equals(second.donors)
-    assert first.groups.equals(second.groups)
 
 
 def test_reference_never_contributes_donors_or_positives(feasible):

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from tcrkit.checks import CheckError
-from tcrkit.pipeline import build_csv, explain_infeasible
+from tcrkit.pipeline import build_csv
 from tcrkit.readers import CsvInput, InputError, print_message
 from tcrkit.split import Infeasible
 
@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         print_message(f"tcrkit build: {exc}", sys.stderr)
         return EXIT_INPUT_ERROR
     except Infeasible as exc:
-        print_message(f"tcrkit build: {args.data.path}: {explain_infeasible(exc)}", sys.stderr)
+        print_message(f"tcrkit build: {args.data.path}: {exc}", sys.stderr)
         return 2
     except KeyError as exc:
         print(f"tcrkit build: {args.data.path}: missing required build index entry {exc}. "

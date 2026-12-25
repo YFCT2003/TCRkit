@@ -51,7 +51,7 @@ def test_union_constrains_positives_and_donor_only_neighbors(inputs):
     assert index.cdr3 == {"CASSNNNNNNNNF", "CASSQQQQQQQF", "CASSLGQETQFF", "CASSKKKKKKKKF"}
     assert index.epitopes == {"GILGFVFTL", "GLCTLVAML", "SLYNTVATL"}
     assert index == build_reference(user, [*reversed(refs), refs[0]])
-    blocked = index.blocked_candidates(set(user.cdr3_canon), set(user.epitope_canon), 2, 1)
+    blocked = index.blocked_candidates(set(user.cdr3_canon), set(user.epitope_canon))
     assert blocked["cdr3"] == {
         "CASSLGQETQFF", "CASSLGQETQYF", "CASSQQQQQQQQF", "CASSKKKKKKKKF",
     }
@@ -67,15 +67,14 @@ def test_union_constrains_positives_and_donor_only_neighbors(inputs):
     donors = plan.donors.set_index("cdr3_canon")
     # K binds a second epitope in the reference, so it cannot donate at all.
     assert set(donors.index) == set(user.cdr3_canon) - {"CASSKKKKKKKKF"}
-    assert donors.loc["CASSQQQQQQQQF", "donor_only"]
+    assert "CASSQQQQQQQQF" not in placed
     assert donors.loc["CASSQQQQQQQQF", "split"] == "train"
     tests = {s: set(donors.index[donors.split == s]) for s in ("internal_test", "external_test")}
     external = plan.positives[plan.positives.split == "external_test"]
     assert reference_overlaps(tests, set(external.epitope_canon), refs) == ([], [])
     # The two train positives are still in the pool but cannot donate here.
-    counts = plan.feasibility["negative_sampling_precheck"]["per_pmhc"]
-    train = next(r for r in counts if r["split"] == "train" and r["epitope"] == "GILGFVFTL")
-    assert train["legal_donors"] == train["donor_pool"] - 2
+    pool = set(donors.index[donors.split == "train"])
+    assert pool & index.binders["GILGFVFTL"] == {"CASSLGQETQFF", "CASSLGQETQYF"}
 
 
 def test_multi_target_uses_distinct_positive_epitopes_from_all_sources(inputs):
@@ -146,7 +145,7 @@ def test_all_external_epitopes_excluded_at_cli(inputs, capsys):
     with pytest.raises(Infeasible) as error:
         index = build_reference(mine, tables)
         plan_csv_split(clean_user(mine, index.binders), index)
-    assert "N1" in {c["id"] for c in error.value.evidence["falsified_conditions"]}
+    assert "no eligible external_test epitope" in str(error.value)
     assert main(["build", str(user), "--cdr3b", "cdr3b", "--epitope", "peptide",
                  "--hla", "mhc", "--label", "label",
                  "--ref", str(refs[0]), "--cdr3b", "CDR3_beta", "--epitope", "MT_pep",

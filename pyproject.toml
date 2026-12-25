@@ -42,5 +42,4 @@ addopts = "--strict-markers"
 markers = [
     "unit: module-level unit tests",
     "oracle: optimised implementation vs exhaustive oracle",
-    "stage: per-stage input/output contract tests",
 ]
