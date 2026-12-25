@@ -1,2 +1,4 @@
 # Preserve the original bytes of the pinned allele subset.
 tests/fixtures/** -text
+# Keep upstream checksums intact and avoid multi-megabyte sequence diffs.
+resources/ipd_imgt_hla/3.66.0/** binary

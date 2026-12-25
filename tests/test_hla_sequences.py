@@ -7,6 +7,21 @@ from tcrkit.hla_sequences import resolve_sequences
 HLA = "HLA-A*02:01"
 
 
+def test_bundled_hla_resources_work_offline(monkeypatch):
+    def reject_download(url, **kwargs):
+        pytest.fail(f"Unexpected HLA download: {url}")
+
+    monkeypatch.setattr(readers, "urlopen", reject_download)
+    alleles = {"A*02:01", "B*07:02", "C*01:02"}
+    assert alleles <= readers.load_pinned_alleles()
+    targets = {"HLA-" + allele for allele in alleles}
+    sequences = resolve_sequences(targets)
+    assert sequences.keys() == targets
+    for pseudo, full in sequences.values():
+        assert len(pseudo) == 34
+        assert len(full) > len(pseudo)
+
+
 def test_mature_positions_follow_alignment_not_raw_offsets(synthetic_hla):
     # Insert G before mature position 7, with W at 7 and Y at 171.
     ref = "M" + "A" * 29 + "." + "A" * 335

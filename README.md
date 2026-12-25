@@ -46,9 +46,9 @@ In an activated environment with Python 3.11 or later, run the following from th
 python -m pip install -e .
 ```
 
-**First build.** TCRkit downloads missing IPD-IMGT/HLA files on demand into
-`resources/ipd_imgt_hla/3.66.0/`. The full set is about 53.5 MB. For machines without
-network access, see [offline deployment](USER_GUIDE.md#offline-deployment).
+**Offline HLA mapping.** The repository includes all seven required IPD-IMGT/HLA
+files (53.5 MB). Once dependencies are installed, the first build can run offline.
+See [offline deployment](USER_GUIDE.md#offline-deployment) for wheel packaging.
 
 ## Quick start
 
@@ -138,7 +138,7 @@ The [user guide](USER_GUIDE.md) explains [filtering](USER_GUIDE.md#normalization
 TCRkit/
 ├── assets/                # Workflow diagram
 ├── examples/              # Runnable synthetic CSVs
-├── resources/             # HLA source list and downloaded reference files
+├── resources/             # Bundled HLA reference files and source list
 ├── src/tcrkit/
 │   ├── __init__.py        # Package initializer
 │   ├── cli.py             # Command-line arguments
@@ -181,6 +181,11 @@ and record the release tag or commit you ran. For help, open a
 
 TCRkit code is [MIT licensed](LICENSE). The original HLA reference files are
 © IPD-IMGT/HLA Database, release 3.66.0, distributed under the
-[Creative Commons Attribution-NoDerivs license](https://www.ebi.ac.uk/ipd/imgt/hla/download/).
-[Source files](https://github.com/ANHIG/IMGTHLA/tree/b2055ea33ef464781b9e8ecab20b275b6704f878)
-are included unchanged when available at build time.
+[Creative Commons Attribution-NoDerivs license](https://www.ebi.ac.uk/ipd/imgt/hla/licence/).
+TCRkit bundles seven unchanged [source files](https://github.com/ANHIG/IMGTHLA/tree/b2055ea33ef464781b9e8ecab20b275b6704f878).
+
+Please cite the database paper when using these files.
+
+Barker DJ et al. [The IPD-IMGT/HLA database: recent developments in
+sequence submission](https://doi.org/10.1093/nar/gkaf1218). *Nucleic Acids Research*
+54(D1), D1152–D1158 (2026).

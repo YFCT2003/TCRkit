@@ -16,9 +16,9 @@ example_data/*/*.csv
 # PISTE 输入数据清单（本地使用）
 /example_data/PISTE/manifest.json
 
-# 钉定的完整 HLA 参考资源（按 release 本地放置；来源与 sha256 记录在 resources/ipd_imgt_hla/<release>.source.json 并入库；
-# 测试子集在 tests/fixtures/mini/resources/）
-resources/ipd_imgt_hla/*/
+# Bundle the pinned HLA release and keep other local releases out of Git.
+/resources/ipd_imgt_hla/*/
+!/resources/ipd_imgt_hla/3.66.0/
 
 # 编辑器 / 系统
 .vscode/

@@ -256,17 +256,17 @@ consults a per-user HLA cache.
 
 ## Offline deployment
 
-For a source checkout or editable install, keep `resources/ipd_imgt_hla/3.66.0/`
-in the project root. The command finds it from the code location, so the working
-directory can be anywhere. Git ignores the raw data. A fresh clone has the
-source list and needs the original files copied or downloaded before offline use.
+A fresh clone includes all seven reference files in `resources/ipd_imgt_hla/3.66.0/`.
+After installing the dependencies, you can run the first build offline. For a source
+checkout or editable install, TCRkit finds these files relative to the code, regardless
+of your working directory. Keep the directory intact when copying the project.
 
 To package the data, check that all seven original files are present, then run
 `python -m pip wheel --no-deps . -w dist` from the checkout. The wheel includes
 the files under `tcrkit/_resources/ipd_imgt_hla/3.66.0/`. Install the wheel into
 an environment with the dependencies available. A complete installation works
 with read-only resources. An incomplete installation needs network and write
-access to restore missing files. See the [database terms](https://www.ebi.ac.uk/ipd/imgt/hla/download/).
+access to restore missing files. See the [database terms](https://www.ebi.ac.uk/ipd/imgt/hla/licence/).
 
 ## Reading the results
 
