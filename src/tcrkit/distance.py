@@ -15,11 +15,6 @@ from rapidfuzz.distance import Levenshtein
 Pair = tuple[str, str]  # (a, b) with a < b
 
 
-def distance(a: str, b: str) -> int:
-    """Levenshtein distance between two sequences."""
-    return Levenshtein.distance(a, b)
-
-
 def neighbor_pairs(seqs: Iterable[str], k: int) -> set[Pair]:
     """Every unordered pair of distinct sequences at distance < k, each written (a, b), a < b.
 
@@ -43,17 +38,10 @@ def neighbor_pairs(seqs: Iterable[str], k: int) -> set[Pair]:
     }
 
 
-def neighbor_pairs_bruteforce(seqs: Iterable[str], k: int) -> set[Pair]:
-    """The oracle: compare every pair of distinct sequences."""
-    return {(a, b) for a, b in combinations(sorted(set(seqs)), 2) if distance(a, b) < k}
-
-
 def cross_pairs(a: set[str], b: set[str], k: int) -> set[tuple[str, str]]:
     """Every pair (x from `a`, y from `b`) at distance < k, exact overlap included.
 
-    The enumerators above return pairs of *distinct* sequences, so a caller comparing two
-    collections has to take distance 0 by set intersection; this does both at once, which is
-    what every isolation check between two sets of sequences needs.
+    Unlike neighbor_pairs, this includes identical sequences in both collections.
     """
     if k == 1:
         return {(s, s) for s in a & b}

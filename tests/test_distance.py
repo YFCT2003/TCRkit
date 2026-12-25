@@ -2,8 +2,10 @@
 import random
 
 import pytest
+from rapidfuzz.distance.Levenshtein import distance
 
-from tcrkit.distance import distance, neighbor_pairs, neighbor_pairs_bruteforce
+from distance_oracle import neighbor_pairs_bruteforce
+from tcrkit.distance import neighbor_pairs
 
 pytestmark = pytest.mark.unit
 

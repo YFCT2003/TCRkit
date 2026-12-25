@@ -9,10 +9,11 @@ from unittest.mock import patch
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from rapidfuzz.distance.Levenshtein import distance
 
 from tcrkit.cli import main
-from tcrkit.distance import distance, neighbor_pairs
-from tcrkit.split import SPLITS
+from tcrkit.defaults import SPLITS
+from tcrkit.distance import neighbor_pairs
 
 
 @pytest.mark.usefixtures("synthetic_hla")
