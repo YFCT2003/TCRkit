@@ -9,7 +9,7 @@ from tcrkit.cleaning import clean_user
 
 
 @pytest.fixture
-def staged(tmp_path, monkeypatch):
+def staged(tmp_path, monkeypatch, synthetic_hla):
     monkeypatch.setattr(readers, "load_pinned_alleles",
                         lambda: frozenset({"A*02:01", "B*07:02"}))
     user, ref = tmp_path / "mine.csv", tmp_path / "ref.csv"
@@ -31,9 +31,11 @@ def staged(tmp_path, monkeypatch):
         row = mine.iloc[i]
         with (out / f"{split}.csv").open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
-            writer.writerow(("Epitope", "HLA", "CDR3B", "Label"))
-            writer.writerow((row.epitope_canon, row.hla_two_field, row.cdr3_canon, 1))
-            writer.writerow((row.epitope_canon, row.hla_two_field, mine.iloc[i + 3].cdr3_canon, 0))
+            writer.writerow(("Epitope", "HLA", "HLA_pseudo", "HLA_full", "CDR3B", "Label"))
+            aa = "G" if i == 1 else "A"
+            target = row.epitope_canon, row.hla_two_field, aa * 34, "M" + aa * 364
+            writer.writerow((*target, row.cdr3_canon, 1))
+            writer.writerow((*target, mine.iloc[i + 3].cdr3_canon, 0))
     return out, clean_user(mine), refs, donors
 
 
@@ -120,13 +122,25 @@ def test_excluded_user_evidence_still_blocks_negatives(staged):
     ("CASSKKKKKKKKF", "CASSNNNNNNNNF"),
     ("CASSWWWWWWWWF", "CASSNNNNNNNNF"),
     ("HLA-B*07:02", "HLA-B*07:02:01"),
-    ("HLA-B*07:02,CASSK", "HLA-A*02:01,CASSK"),
-    ("GILGFVFTL,HLA-B*07:02,CASSK", "NLVPMVATV,HLA-B*07:02,CASSK"),
     (",0", ",2"), (",0", ",1"), ("Label", "binding"), ("CDR3B", "CDR3beta"),
 ])
 def test_tampered_csv(staged, old, new):
     path = staged[0] / "internal_test.csv"
     assert old in path.read_text()
     path.write_text(path.read_text().replace(old, new), encoding="utf-8")
+    with pytest.raises(checks.CheckError):
+        checks.check_csvs(*staged)
+
+
+@pytest.mark.parametrize("column,value", [(0, "NLVPMVATV"), (1, "HLA-A*02:01"),
+                                          (2, "A" * 34), (3, "M" + "A" * 364)])
+@pytest.mark.parametrize("row", [1, 2])
+def test_tampered_target(staged, column, value, row):
+    path = staged[0] / "internal_test.csv"
+    rows = list(csv.reader(path.read_text().splitlines()))
+    assert rows[row][column] != value
+    rows[row][column] = value
+    with path.open("w", newline="") as stream:
+        csv.writer(stream).writerows(rows)
     with pytest.raises(checks.CheckError):
         checks.check_csvs(*staged)

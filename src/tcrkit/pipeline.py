@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from tcrkit import defaults
 from tcrkit.checks import check_csvs
 from tcrkit.cleaning import clean_user
+from tcrkit.hla_sequences import resolve_sequences
 from tcrkit.negatives import sample_csv_negatives
 from tcrkit.readers import CsvInput, InputError, print_message, read_inputs
 from tcrkit.reference import build_reference
@@ -45,16 +46,17 @@ def explain_infeasible(exc: Infeasible) -> str:
     return message
 
 
-def _paired_rows(positives, replacements):
+def _paired_rows(positives, replacements, sequences):
     for row in positives.itertuples(index=False):
-        yield row.epitope_canon, row.hla_canon, row.cdr3_canon, 1
-        yield row.epitope_canon, row.hla_canon, replacements[row.entity_id], 0
+        target = row.epitope_canon, row.hla_canon, *sequences[row.hla_canon]
+        yield *target, row.cdr3_canon, 1
+        yield *target, replacements[row.entity_id], 0
 
 
 def _write_csv(path, rows):
     with path.open("x", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(("Epitope", "HLA", "CDR3B", "Label"))
+        writer.writerow(("Epitope", "HLA", "HLA_pseudo", "HLA_full", "CDR3B", "Label"))
         writer.writerows(rows)
 
 
@@ -82,6 +84,11 @@ def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("outp
     plan = plan_csv_split(cleaned, index)
     replacements = sample_csv_negatives(plan, index.binders, user, references)
 
+    try:
+        sequences = resolve_sequences(set(plan.positives["hla_canon"]))
+    except InputError as exc:
+        raise InputError(f"{data.path}: {exc}") from exc
+
     # A same-filesystem directory rename publishes all three files in one step.
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent, prefix=".tcrkit-") as work:
@@ -89,7 +96,7 @@ def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("outp
         staged.mkdir()
         for split in defaults.SPLITS:
             rows = plan.positives.loc[plan.positives["split"] == split]
-            _write_csv(staged / f"{split}.csv", _paired_rows(rows, replacements))
+            _write_csv(staged / f"{split}.csv", _paired_rows(rows, replacements, sequences))
         counts = check_csvs(staged, cleaned, references, plan.donors)
         staged.rename(output)
 

@@ -54,8 +54,31 @@ no species filter is applied. Use human-only user data in that case.
   with no `--label` or only blank labels still constrains both tests, but contributes
   no known positive pairs. TCRkit prints a warning. Provide all available labels.
 
-The three output files use `Epitope,HLA,CDR3B,Label`. To read a file with this
+The three output files use `Epitope,HLA,HLA_pseudo,HLA_full,CDR3B,Label`. To read a file with this
 header, specify `--cdr3b CDR3B --epitope Epitope --hla HLA --label Label`.
+
+## HLA sequence mapping
+
+Pass the allele column to `--hla`. Input sequence columns are ignored. TCRkit does
+not infer an allele from a pseudo-sequence. If a reference only has sequences, omit
+its `--hla` and its comparable receptors and peptides still constrain the splits.
+
+| Output | Meaning |
+| --- | --- |
+| `HLA` | Verified two-field allele, such as `HLA-A*02:01` |
+| `HLA_pseudo` | 34 amino acids at the [NetMHCpan contact positions](https://pmc.ncbi.nlm.nih.gov/articles/PMC11540059/) |
+| `HLA_full` | Complete HLA class I heavy-chain precursor including its signal peptide, without β2-microglobulin |
+
+For each exported allele, TCRkit matches an aligned protein to a complete coding
+sequence with the same IPD allele name. It skips expression suffixes and requires
+the translation from start to stop to match the protein. Identical matches count
+once. The 34 positions are numbered on the mature chain and mapped through the
+locus alignment to account for gaps. Both rows in a pair use the target allele.
+
+If the two-field name has no complete match, multiple distinct complete matches
+or a missing contact residue, the build reports the affected alleles and stops
+before publishing. This check applies only to exported targets. It does not
+remove evidence or filter the donor pool.
 
 The [IPD-IMGT/HLA 3.66.0 file list](resources/ipd_imgt_hla/3.66.0.source.json)
 includes `Allelelist.txt`, plus `msf/{locus}_prot.msf` and `fasta/{locus}_nuc.fasta`
@@ -152,6 +175,12 @@ Before publishing, TCRkit reads the staged CSVs and checks the labels, targets, 
 known positive exclusions and sequence isolation. Groups may contain similar receptors
 within a split. A random subdivision of training rows can therefore leak near neighbours.
 
+Each positive row is immediately followed by its presumed negative. Compare adjacent
+rows to see which receptor replaced the original for the same peptide and HLA.
+For independent examples, enable row-level shuffling in the training loader. Shuffling
+whole pairs leaves the order inside each pair intact. For evaluation, keep predictions
+aligned with labels. Exclude row numbers and positions from model inputs in every split.
+
 ## Common errors
 
 | Message or symptom | What to check |
@@ -160,6 +189,7 @@ within a split. A random subdivision of training rows can therefore leak near ne
 | Unknown label | Convert the source labels to 0 or 1 only after confirming their meaning. For positive-only user tables, add `Label=1` to every row. |
 | No comparable reference CDR3β or epitope | Check the chain, sequence alphabet and column choice. A wholly unusable axis stops the build. |
 | HLA download or digest failure | Check network and resource directory write access. Restore any corrupt file from the URL in the error. |
+| Cannot resolve HLA_pseudo and HLA_full | Check the listed user alleles and the column selected by `--hla`. See [HLA sequence mapping](#hla-sequence-mapping). |
 | No eligible positives | Check HLA resolution, peptide length, receptor length, species and conflicts. |
 | No external or internal candidates | Supply additional independent user receptors and new epitopes. Keep all relevant reference training files. |
 | Donor shortage or search limit | Supply more independent donors. A bounded search can miss a valid partition. |

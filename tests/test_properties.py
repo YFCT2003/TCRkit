@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -14,6 +15,7 @@ from tcrkit.distance import distance, neighbor_pairs
 from tcrkit.split import SPLITS
 
 
+@pytest.mark.usefixtures("synthetic_hla")
 @settings(max_examples=12, deadline=None)
 @given(letters=st.lists(st.sampled_from(list("WMTYRVFNSC")), min_size=4, max_size=8,
                         unique=True), n=st.integers(2, 3))

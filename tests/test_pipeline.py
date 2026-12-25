@@ -13,6 +13,8 @@ from rapidfuzz.distance import Levenshtein
 from tcrkit import readers
 from tcrkit.cli import main
 
+pytestmark = pytest.mark.usefixtures("synthetic_hla")
+
 USER_COLUMNS = ["--cdr3b", "cdr3b", "--epitope", "peptide", "--hla", "mhc", "--label", "label"]
 
 
@@ -44,7 +46,7 @@ def test_build_two_train_files_to_three_csvs(tmp_path, monkeypatch):
     for path in output.iterdir():
         with path.open(encoding="utf-8", newline="") as stream:
             reader = csv.DictReader(stream)
-            assert reader.fieldnames == ["Epitope", "HLA", "CDR3B", "Label"]
+            assert reader.fieldnames == ["Epitope", "HLA", "HLA_pseudo", "HLA_full", "CDR3B", "Label"]
             assert {row["Label"] for row in reader} == {"0", "1"}
 
 
@@ -339,8 +341,8 @@ def test_check_rejects_known_binder_before_publication(build_args, monkeypatch, 
     def inject(path, rows):
         rows = list(rows)
         if path.name == "train.csv":
-            e, h, _, label = rows[1]
-            rows[1] = (e, h, "CASSLGEQYF", label)
+            e, h, pseudo, full, _, label = rows[1]
+            rows[1] = (e, h, pseudo, full, "CASSLGEQYF", label)
         original(path, rows)
 
     monkeypatch.setattr(pipeline, "_write_csv", inject)
@@ -380,6 +382,9 @@ def test_different_hlas_for_one_epitope_keep_their_own_negatives(build_args):
             assert positive["Epitope"] == negative["Epitope"]
             assert positive["HLA"] == negative["HLA"]
             assert positive["CDR3B"] != negative["CDR3B"]
+            aa = "A" if positive["HLA"] == "HLA-A*02:01" else "G"
+            assert positive["HLA_pseudo"] == negative["HLA_pseudo"] == aa * 34
+            assert positive["HLA_full"] == negative["HLA_full"] == "M" + aa * 364
             targets[positive["Epitope"], positive["HLA"]] += 1
     assert targets == {("GILGFVFTL", "HLA-A*02:01"): 9,
                        ("GILGFVFTL", "HLA-B*07:02"): 1,
@@ -393,4 +398,12 @@ def test_short_receptor_cannot_fill_a_negative_slot(build_args, capsys):
     path.write_text(path.read_text().replace(receptor("L"), "CAS"), encoding="utf-8")
     assert main(build_args) == 2
     assert "donor" in capsys.readouterr().err
+    assert not Path("output").exists()
+
+
+def test_unresolved_target_stops_publication(build_args, synthetic_hla, capsys):
+    (synthetic_hla / "B_nuc.fasta").write_text(">HLA:1 B*07:02:01:01\nATGGGT\n")
+    assert main(build_args) == 4
+    error = capsys.readouterr().err
+    assert "mine.csv" in error and "HLA-B*07:02" in error
     assert not Path("output").exists()

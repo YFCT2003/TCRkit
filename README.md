@@ -57,7 +57,12 @@ Different HLA alleles for the same peptide count as one peptide.
 ## Output
 
 A successful build publishes exactly three files. Each has the header
-`Epitope,HLA,CDR3B,Label`.
+`Epitope,HLA,HLA_pseudo,HLA_full,CDR3B,Label`.
+
+Supply the allele name via `--hla`. TCRkit retains the two-field name in `HLA` and
+adds the 34-residue `HLA_pseudo` and the full heavy-chain precursor `HLA_full`
+(including its signal peptide). Both sequences are shared by each positive and its
+paired negative. See [HLA sequence mapping](USER_GUIDE.md#hla-sequence-mapping).
 
 | File | Epitope rule |
 | --- | --- |
@@ -69,8 +74,10 @@ Across splits, and between either test set and any reference, CDR3β sequences m
 at least two Levenshtein edits apart. TCRkit checks both labels before publishing.
 These checks cover the comparable data you supplied. Undisclosed training records remain unknown.
 
-Each positive (`1`) has one generated **presumed negative** (`0`) with the same peptide and
-two-field HLA. A negative is a sampling assumption, without experimental confirmation.
+Each positive (`1`) is followed by its generated **presumed negative** (`0`) with the same
+peptide and two-field HLA. This order makes pairs easy to inspect. Exclude row indices
+from model inputs and shuffle individual training examples when sampling independently.
+A negative is a sampling assumption, without experimental confirmation.
 The [user guide](USER_GUIDE.md) covers normalization, filters, split sizes and common errors.
 
 ## License

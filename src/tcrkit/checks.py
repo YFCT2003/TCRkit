@@ -12,6 +12,7 @@ from rapidfuzz import process
 from rapidfuzz.distance import Levenshtein
 
 from tcrkit import defaults
+from tcrkit.hla_sequences import resolve_sequences
 from tcrkit.identity import STANDARD_AA
 
 _BLOCK = 256
@@ -72,20 +73,29 @@ class CheckError(Exception):
 
 
 def _read_split(path: Path, pool: set[str], known: set[tuple[str, str]],
-                remaining: set[tuple[str, str, str]]) -> tuple[set[str], set[str], int]:
+                remaining: set[tuple[str, str, str]],
+                sequences: dict[str, tuple[str, str]]) -> tuple[set[str], set[str], int]:
     """Account for each verified user triplet once and balance each two-field target."""
     positives, negatives = Counter(), Counter()
     seen = set()
     low, high = defaults.CDR3_LENGTH_RANGE
     with path.open(encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream, strict=True)
-        if next(reader, None) != ["Epitope", "HLA", "CDR3B", "Label"]:
+        if next(reader, None) != ["Epitope", "HLA", "HLA_pseudo", "HLA_full", "CDR3B", "Label"]:
             raise CheckError(f"{path.name}: invalid header")
         for line, row in enumerate(reader, 2):
             where = f"{path.name} line {line}"
-            if len(row) != 4 or row[3] not in {"0", "1"}:
-                raise CheckError(f"{where}: expected four fields and Label 0 or 1")
-            epitope, hla, cdr3, label = row
+            if len(row) != 6 or row[5] not in {"0", "1"}:
+                raise CheckError(f"{where}: expected six fields and Label 0 or 1")
+            epitope, hla, pseudo, full, cdr3, label = row
+            if sequences.get(hla) != (pseudo, full):
+                raise CheckError(f"{where}: incorrect HLA_pseudo or HLA_full for {hla}")
+            if line % 2 == 0:
+                paired_target = epitope, hla
+                if label != "1":
+                    raise CheckError(f"{where}: expected positive first in pair")
+            elif label != "0" or (epitope, hla) != paired_target:
+                raise CheckError(f"{where}: expected a paired negative for {paired_target}")
             if not low <= len(cdr3) <= high or len(epitope) != defaults.EPITOPE_LENGTH:
                 raise CheckError(f"{where}: CDR3B or epitope length outside task range")
             if not cdr3.startswith("C") or set(cdr3 + epitope) - STANDARD_AA:
@@ -138,11 +148,12 @@ def check_csvs(directory: Path, user: pd.DataFrame, references: list[pd.DataFram
             or not donors["split"].isin(defaults.SPLITS).all()):
         raise CheckError("Each eligible user donor must be allocated exactly once")
 
+    sequences = resolve_sequences(set(eligible["hla_two_field"]))
     receptors, epitopes, counts = {}, {}, {}
     for split in defaults.SPLITS:
         pool = set(donors.loc[donors["split"] == split, "cdr3_canon"])
         path = directory / f"{split}.csv"
-        epitopes[split], used, counts[split] = _read_split(path, pool, known, remaining)
+        epitopes[split], used, counts[split] = _read_split(path, pool, known, remaining, sequences)
         # Include unused donors too: a chain of neighbours can link two used sequences.
         receptors[split] = pool | used
     # Recount distinct targets directly from the input pairs, independently

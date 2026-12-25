@@ -32,12 +32,20 @@ def read_source(path):
         EPI: ("CDR3b", "epitope", "binder"),
     }[path]
     counts, receptors, epitopes, positive = Counter(), set(), set(), set()
+    pseudos = {}
     with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = csv.DictReader(stream)
         rows.fieldnames = [name.strip() for name in rows.fieldnames]
         for row in rows:
             if path == EPI:
                 assert re.fullmatch(f"[{AA}]+", row["MHC"])
+            if path != USER:
+                allele, field = ("HLA_type", "HLA_sequence") if path == PISTE else ("HLA", "MHC")
+                match = re.match(r"(?:HLA-)?([ABC])\*?(\d+:\d+)", row[allele].strip())
+                if match:
+                    key = "HLA-" + "*".join(match.groups())
+                    pseudo = row[field].strip()
+                    assert pseudos.setdefault(key, pseudo) == pseudo
             seq = "".join(row[c].split()).upper()
             peptide = "".join(row[e].split())
             y = row[label].strip()
@@ -59,7 +67,7 @@ def read_source(path):
             epitopes.add(peptide)
             if seq and y == "1":
                 positive.add((seq, peptide))
-    return receptors, epitopes, positive, counts
+    return receptors, epitopes, positive, counts, pseudos
 
 
 def assert_isolated(left, right):
@@ -120,13 +128,27 @@ def test_real_build(tmp_path, refs, sources):
     users = {c for c, _ in sources[USER][2]}
     assert {p.name for p in out.iterdir()} == {s + ".csv" for s in SPLITS}
     receptors, epitopes = {}, {}
+    sequences = {}
     for split in SPLITS:
         receptors[split], epitopes[split] = set(), set()
         pos, neg, seen = Counter(), Counter(), set()
         with (out / f"{split}.csv").open(encoding="utf-8", newline="") as stream:
             rows = csv.reader(stream)
-            assert next(rows) == ["Epitope", "HLA", "CDR3B", "Label"]
-            for e, h, c, y in rows:
+            assert next(rows) == ["Epitope", "HLA", "HLA_pseudo", "HLA_full", "CDR3B", "Label"]
+            for index, (e, h, pseudo, full, c, y) in enumerate(rows):
+                assert y == ("1" if index % 2 == 0 else "0")
+                if y == "1":
+                    target = e, h, pseudo, full
+                else:
+                    assert target == (e, h, pseudo, full)
+                if h not in sequences:
+                    assert len(pseudo) == 34 and not set(pseudo) - set(AA)
+                    assert full.startswith("M") and len(full) > 300 and not set(full) - set(AA)
+                    for ref in refs:
+                        if h in sources[ref][4]:
+                            assert pseudo == sources[ref][4][h]
+                    sequences[h] = pseudo, full
+                assert sequences[h] == (pseudo, full)
                 assert c.startswith("C") and 10 <= len(c) <= 20 and c in users
                 assert len(e) == 9 and h in alleles and y in {"0", "1"}
                 assert (e, h, c) not in seen
@@ -151,7 +173,7 @@ def test_real_build(tmp_path, refs, sources):
     for left, right in combinations(SPLITS, 2):
         assert_isolated(receptors[left], receptors[right])
     for path in refs:
-        ref_c, ref_e, _, _ = sources[path]
+        ref_c, ref_e, *_ = sources[path]
         assert_isolated(epitopes["external_test"], ref_e)
         for split in SPLITS[1:]:
             assert_isolated(receptors[split], ref_c)
