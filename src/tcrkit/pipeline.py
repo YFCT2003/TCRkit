@@ -96,8 +96,18 @@ def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("outp
     print("Independent checks passed for supplied comparable data. "
           "Label=0 denotes generated presumed negatives.")
     print_message(f"Output: {output}", sys.stdout)
+    total = sum(counts.values())
     for split, count in counts.items():
-        print(f"{split}: positives={count} negatives={count}")
+        share = count / total
+        target = defaults.TARGET_RATIOS[split]
+        peptides = plan.positives.loc[plan.positives["split"] == split, "epitope_canon"]
+        sizes = peptides.value_counts()
+        print(f"{split}: positives={count} negatives={count} share={share:.3%} "
+              f"target={target:.0%} epitopes={len(sizes)} singleton_epitopes={sizes.eq(1).sum()}")
+        if abs(share - target) > defaults.WARN_SHARE_DIFFERENCE + 1e-12:
+            print(f"Warning: {split} share differs from target by more than "
+                  f"{defaults.WARN_SHARE_DIFFERENCE * 100:g} percentage points. "
+                  "Isolation and donor constraints take precedence.")
         if split != "train" and count < defaults.WARN_BELOW_TEST_POSITIVES:
             print(f"Warning: {split} has fewer than {defaults.WARN_BELOW_TEST_POSITIVES} "
                   "positives. Evaluation may be unstable.")

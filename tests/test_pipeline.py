@@ -218,6 +218,8 @@ def test_original_headers_and_custom_output(build_args, capsys):
     log = capsys.readouterr().out
     assert "CDR3B='CDR3'" in log and "HLA='HLA'" in log
     assert "external_test: positives=1 negatives=1" in log
+    assert "share=10.000% target=10% epitopes=1 singleton_epitopes=1" in log
+    assert "share=80.000% target=80% epitopes=1 singleton_epitopes=0" in log
     assert main(cmd) == 4
     assert str(out) in capsys.readouterr().err
     assert {p.name: p.read_bytes() for p in out.iterdir()} == expected
@@ -245,7 +247,7 @@ def test_output_directory_in_limited_console(build_args, monkeypatch):
     assert len(list(Path("结果").glob("*.csv"))) == 3
 
 
-def test_allow_more_than_one_external_unit_when_donors_require_it(tmp_path, monkeypatch):
+def test_allow_more_than_one_external_unit_when_donors_require_it(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(readers, "load_pinned_alleles", lambda: frozenset({"A*02:01"}))
     # Eight independent positives, two per epitope, no donor-only receptors.
@@ -255,6 +257,9 @@ def test_allow_more_than_one_external_unit_when_donors_require_it(tmp_path, monk
     Path("ref.csv").write_text("cdr3b,peptide\nCASSWWWWWWWWF,YYYYYYYYY\n", encoding="utf-8")
     assert main(["build", "mine.csv", *USER_COLUMNS, "--ref", "ref.csv",
                  "--cdr3b", "cdr3b", "--epitope", "peptide"]) == 0
+    log = capsys.readouterr().out
+    assert "share=50.000% target=10% epitopes=2 singleton_epitopes=0" in log
+    assert "Warning: external_test share" in log
     epitopes = {}
     for split, size in [("train", 2), ("internal_test", 2), ("external_test", 4)]:
         with Path(f"output/{split}.csv").open(encoding="utf-8", newline="") as stream:

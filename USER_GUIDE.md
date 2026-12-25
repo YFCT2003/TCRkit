@@ -123,7 +123,11 @@ other dimension remains unknown.
 The seed is 42. The search aims for 80% training, 10% internal and 10% external positives.
 Each split needs at least one positive and enough distinct legal donors for every
 peptide–HLA target. Whole groups and reference overlap can substantially reduce the
-external fraction. Check the printed counts, especially for small test sets.
+external fraction. The terminal shows each split's share of all positives, its target,
+the number of distinct peptides and how many have just one positive (`singleton_epitopes`).
+Counts combine HLA variants of the same peptide. TCRkit warns when a share differs from
+its target by more than 5 percentage points or a test set has fewer than 100 positives.
+These warnings leave the split unchanged.
 
 For each positive, TCRkit retains its peptide and HLA and replaces its receptor with one
 from the same split. It excludes any known positive receptor for that peptide across all

@@ -140,6 +140,11 @@ def test_real_build(tmp_path, refs, sources):
                 receptors[split].add(c)
                 epitopes[split].add(e)
         assert pos and pos == neg
+        per_epitope = Counter()
+        for (e, h), n in pos.items():
+            per_epitope[e] += n
+        singletons = sum(n == 1 for n in per_epitope.values())
+        assert f"epitopes={len(per_epitope)} singleton_epitopes={singletons}" in run.stdout
         print(split, pos.total(), "positives,", len(epitopes[split]), "epitopes")
     assert epitopes["internal_test"] <= epitopes["train"]
     assert_isolated(epitopes["external_test"], epitopes["train"])
