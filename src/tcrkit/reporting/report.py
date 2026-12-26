@@ -1,4 +1,4 @@
-"""Create an input-only report and render statistics in a staging directory."""
+"""Create inspection and build reports in a staging directory."""
 import base64
 import json
 import sys
@@ -7,10 +7,14 @@ from importlib import import_module, metadata
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import pandas as pd
+
+from tcrkit import defaults
 from tcrkit.cleaning import clean_user
 from tcrkit.readers import RELEASE, CsvInput, InputError, print_message, read_inputs
 from tcrkit.reference import build_reference
 from tcrkit.reporting.inputs import input_statistics
+from tcrkit.reporting.splits import split_statistics
 
 
 def _version() -> str:
@@ -29,7 +33,7 @@ def require_report_dependencies() -> None:
             import_module(name)
         except ImportError as exc:
             raise InputError(
-                f"Cannot load {name} ({exc}). Install input report dependencies with "
+                f"Cannot load {name} ({exc}). Install report dependencies with "
                 "python -m pip install matplotlib Jinja2."
             ) from exc
 
@@ -54,11 +58,29 @@ def inspect_csv(data: CsvInput, *, output: Path) -> None:
                   f"Leakage checks were not run. Report: {output / 'report.html'}", sys.stdout)
 
 
+def write_build_report(staged: Path, data: CsvInput, cleaned: pd.DataFrame,
+                       references: list[tuple[CsvInput, pd.DataFrame]]) -> None:
+    """Reuse the full build evidence after check_csvs has accepted the staged files."""
+    try:
+        summary = {
+            "mode": "build", "version": _version(), "hla_release": RELEASE,
+            "seed": defaults.SEED, "checks": "passed",
+            "min_cdr3_distance": defaults.MIN_CDR3_DISTANCE,
+            "min_epitope_distance": defaults.MIN_EPITOPE_DISTANCE,
+            **input_statistics(data, cleaned, references), **split_statistics(staged),
+        }
+        write_report(staged / "report", summary)
+    except Exception as exc:
+        # Renderer and template libraries can raise exceptions outside the CLI's
+        # build error types. Preserve their message and abort the staged export.
+        raise RuntimeError(f"Could not generate build report: {exc}") from exc
+
+
 def write_report(directory: Path, summary: dict) -> None:
     """Write the same aggregate data to JSON, standalone SVGs and a portable page."""
     from jinja2 import Environment, PackageLoader, StrictUndefined, TemplateError
 
-    from tcrkit.reporting.figures import STEPS, draw_inputs, ratio
+    from tcrkit.reporting.figures import SPLIT_LABELS, STEPS, draw_figures, ratio
 
     directory.mkdir()
     figures = directory / "figures"
@@ -68,14 +90,14 @@ def write_report(directory: Path, summary: dict) -> None:
         encoding="utf-8",
     )
     embedded = {}
-    for name, svg in draw_inputs(summary):
+    for name, svg in draw_figures(summary):
         (figures / f"{name}.svg").write_bytes(svg)
         embedded[name] = base64.b64encode(svg).decode("ascii")
     env = Environment(loader=PackageLoader("tcrkit.reporting"), autoescape=True,
                       undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
     try:
         page = env.get_template("report.html").render(
-            s=summary, images=embedded, ratio=ratio, steps=STEPS)
+            s=summary, images=embedded, ratio=ratio, steps=STEPS, split_labels=SPLIT_LABELS)
     except TemplateError as exc:
         raise RuntimeError(f"Could not render report.html: {exc}") from exc
     (directory / "report.html").write_text(page, encoding="utf-8")

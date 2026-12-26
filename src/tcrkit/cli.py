@@ -44,7 +44,8 @@ def main(argv: list[str] | None = None) -> int:
         "build", help="build three checked CSV files", allow_abbrev=False,
         usage=("%(prog)s USER.csv --cdr3b COL --epitope COL --hla COL --label COL "
                "[--chain COL] [--species COL] --ref TRAIN.csv --cdr3b COL --epitope COL "
-               "[--hla COL] [--label COL] [--chain COL] [--species COL] [--ref ...] [--out DIR]"),
+               "[--hla COL] [--label COL] [--chain COL] [--species COL] [--ref ...] "
+               "[--out DIR] [--report]"),
         description="Column options apply to the preceding file. Start each reference with --ref.",
     )
     inspect = sub.add_parser(
@@ -56,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
     inspect.set_defaults(ref=None)
     build.add_argument("--ref", type=_source, action="append", required=True,
                        metavar="TRAIN.csv", help="start one reference with its own columns")
+    build.add_argument("--report", action="store_true",
+                       help="include an offline input, split and epitope report in report/")
     columns = (
         ("cdr3b", "confirmed beta-chain CDR3 (required for every file)"),
         ("epitope", "epitope (required for every file)"),
@@ -79,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
 
             inspect_csv(args.data, output=args.out)
         else:
-            build_csv(args.data, args.ref, output=args.out)
+            build_csv(args.data, args.ref, output=args.out, report=args.report)
     except InputError as exc:
         print_message(f"tcrkit {argv[0]}: {exc}", sys.stderr)
         return EXIT_INPUT_ERROR

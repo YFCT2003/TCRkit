@@ -2,7 +2,9 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Input quality · {{ s.files[0].filename }} · TCRkit</title>
+{% set build = s.mode == "build" %}
+{% set title = "Dataset build" if build else "Input quality" %}
+<title>{{ title }} · {{ s.files[0].filename }} · TCRkit</title>
 <style>
 * { box-sizing:border-box }
 body { margin:auto; background:#f4f7f8; color:#19354a; font:16px/1.55 system-ui,sans-serif }
@@ -45,6 +47,9 @@ footer { color:#526b80; font-size:.9rem }
 {% set c = s.cdr3_length %}
 {% set e = s.epitope_length %}
 {% set h = s.hla %}
+{% macro source_name(file, index) -%}
+  {% if build %}{{ "Reference " ~ index if index else "User" }} · {% endif %}{{ file.filename }}
+{%- endmacro %}
 {% macro chart(name, description) %}
 <div class="scroll"><img alt="{{ description }}" src="data:image/svg+xml;base64,{{ images[name] }}"></div>
 {% endmacro %}
@@ -65,10 +70,12 @@ footer { color:#526b80; font-size:.9rem }
 <main>
 <header>
   <strong>TCRkit</strong>
-  <nav><a href="#cdr3">CDR3β</a><a href="#epitope">Epitope</a><a href="#hla">HLA</a><a href="#flow">Eligibility</a></nav>
+  <nav><a href="#cdr3">CDR3β</a><a href="#epitope">Epitope</a><a href="#hla">HLA</a><a href="#flow">Eligibility</a>
+    {% if build %}<a href="#splits">Splits</a><a href="#abundance">Abundance</a>{% endif %}
+  </nav>
 </header>
-<p><small>INPUT INSPECTION</small></p>
-<h1>Input quality report</h1>
+<p><small>{{ "CHECKED CSV EXPORT" if build else "INPUT INSPECTION" }}</small></p>
+<h1>{{ title }} report</h1>
 <p>{{ user.filename }} · Target criteria · Human TCRs · HLA-A, B or C · {{ e.task_length }}-mer epitopes · CDR3β {{ c.task_range | join("–") }} aa</p>
 <div class="metrics">
   {% for label, value in [("Input rows", user.rows), ("Positive triplets", flow.positive_triplets),
@@ -83,8 +90,14 @@ footer { color:#526b80; font-size:.9rem }
 {{ "{:,}".format(stop.excluded) }} {{ "row" if stop.excluded == 1 else "rows" }}.
 Review the column mapping and exclusion counts below.</p></div>
 {% endif %}
+{% if build %}
+<p><b>Independent checks passed</b> for comparable records in the supplied files.
+Reference files supplied · {{ s.files | length - 1 }}. Seed · {{ s.seed }}.
+The input distributions and eligibility counts describe the user table unless a file is named.</p>
+{% else %}
 <p>No reference evidence was included. Additional positive targets in reference files can change multi-target exclusions and eligibility for both roles.</p>
 <p>Leakage checks were not run. No splits or presumed negatives were generated.</p>
+{% endif %}
 {% if s.species.mapped %}
 <p>Species declarations among input rows · Human {{ "{:,}".format(s.species.human) }} · Other {{ "{:,}".format(s.species.other) }} · Missing species {{ "{:,}".format(s.species.missing) }}.
 {% if s.species.missing %}Blank values pass the species filter. Verify human origin separately for those rows.{% endif %}</p>
@@ -92,7 +105,10 @@ Review the column mapping and exclusion counts below.</p></div>
 <p>Species was not mapped. No species filter was applied. Verify human TCR origin or supply <code>--species</code>.</p>
 {% endif %}
 <details><summary>Column mapping</summary>
-  {% for key, value in user.columns.items() %}<p><code>--{{ key }}</code> → {{ value }}</p>{% endfor %}
+  {% for file in s.files %}
+  {% if build %}<p><b>{{ source_name(file, loop.index0) }}</b></p>{% endif %}
+  {% for key, value in file.columns.items() %}<p><code>--{{ key }}</code> → {{ value }}</p>{% endfor %}
+  {% endfor %}
 </details>
 <section id="cdr3">
   <h2><span>01</span>Receptor length</h2>
@@ -104,7 +120,7 @@ Review the column mapping and exclusion counts below.</p></div>
   <div class="scroll"><table>
     <tr><th>File</th><th>Kept</th><th>C/F added</th><th>Invalid</th></tr>
     {% for file in s.files %}
-    <tr><td>{{ file.filename }}</td>
+    <tr><td>{{ source_name(file, loop.index0) }}</td>
       {% for key in ["kept", "padded", "invalid"] %}<td>{{ ratio(file.cdr3.counts[key], file.rows) }}</td>{% endfor %}
     </tr>
     {% endfor %}
@@ -140,7 +156,8 @@ Review the column mapping and exclusion counts below.</p></div>
   Eligible rows with the same normalized CDR3β, epitope and two-field HLA contribute one triplet.</p>
   {{ chart("cleaning_flow", "User rows remaining after each positive eligibility rule") }}
   <p>Each row is removed at its first exclusion. All hits include earlier exclusions and can overlap.
-  Multi-target and conflict decisions use the complete user table before these steps.</p>
+  Multi-target exclusions use comparable positive evidence from {{ "the user and all reference files" if build else "the user table" }}.
+  Label conflicts use the complete user table before these steps.</p>
   <div class="scroll"><table>
     <tr><th>Exclusion</th><th>First exclusions</th><th>Remaining</th><th>All hits</th></tr>
     {% for step in flow.steps %}
@@ -153,6 +170,73 @@ Review the column mapping and exclusion counts below.</p></div>
   These rows provide {{ "{:,}".format(flow.distinct_donors) }} distinct normalized receptors.
   Donors can have a different original peptide length or lack a verified target HLA. Eligibility does not imply use.</p>
 </section>
-<footer>TCRkit {{ s.version }} · IPD-IMGT/HLA {{ s.hla_release }} · User input only</footer>
+{% if build %}
+{% set summary = s.split_summary %}
+<section id="splits">
+  <h2><span>05</span>Split sizes</h2>
+  <p>The three CSVs contain <b>{{ "{:,}".format(summary.total_positives) }} positive triplets</b>.
+  Each bar shows one split’s share of that total. Each positive has one generated presumed negative
+  with the same epitope and HLA. The paired ratio does not estimate binding prevalence.</p>
+  {{ chart("split_summary", "Actual and target shares of all positives, exported rows and distinct values") }}
+  <div class="scroll"><table>
+    <tr><th>Split</th><th>Positives / all positives</th><th>Target</th><th>Presumed negatives</th><th>Total rows</th></tr>
+    {% for name, group in summary.splits.items() %}
+    <tr><td>{{ split_labels[name] }}</td><td>{{ ratio(group.positives, summary.total_positives) }}</td>
+      <td>{{ "{:.2%}".format(group.target_share) }}</td><td>{{ "{:,}".format(group.presumed_negatives) }}</td>
+      <td>{{ "{:,}".format(group.rows) }}</td></tr>
+    {% endfor %}
+  </table></div>
+  <p>Reference overlap can restrict test eligibility. Similar receptors stay together, internal epitopes
+  must occur in training and external epitopes must remain isolated. Each split also needs enough legal donors.
+  The observed shares alone cannot identify the effect of any one constraint.</p>
+  <details><summary>Distinct values in the exported rows</summary>
+    <p>Each column counts distinct values separately within a split across both labels.
+    The isolation checks also cover unused donors, which these CSV counts omit.</p>
+    <table>
+      <tr><th>Split</th><th>CDR3β</th><th>Epitope</th><th>Two-field HLA</th></tr>
+      {% for name, group in summary.splits.items() %}
+      <tr><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(group.distinct_cdr3b) }}</td>
+        <td>{{ "{:,}".format(group.distinct_epitopes) }}</td><td>{{ "{:,}".format(group.distinct_hla) }}</td></tr>
+      {% endfor %}
+    </table>
+  </details>
+</section>
+<section id="abundance">
+  <h2><span>06</span>Epitope abundance</h2>
+  <p>Each positive triplet contributes once to its normalized epitope across all HLA alleles.
+  Each point shows the fraction of that split’s distinct epitopes with the indicated positive count.</p>
+  {{ chart("epitope_abundance", "Distribution of positive triplets per epitope in each split") }}
+  <p>Top 1 and Top 10 measure the share of positives covered by the most frequent epitopes.
+  Top 10 includes all epitopes when fewer than ten occur. Singletons have one positive and are counted
+  as a share of distinct epitopes.</p>
+  <div class="scroll"><table>
+    <tr><th>Split</th><th>Top 1 / positives</th><th>Top 10 / positives</th><th>Singletons / epitopes</th></tr>
+    {% for name, group in s.epitope_abundance.items() %}
+    <tr><td>{{ split_labels[name] }}</td>
+      {% for metric in [group.top_1, group.top_10, group.singletons] %}
+      <td>{{ ratio(metric.count, metric.denominator) }}</td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% set head = s.epitope_abundance.train.top_1 %}
+  {% set rare = s.epitope_abundance.external_test.singletons %}
+  <p>The most frequent training epitope accounts for <b>{{ ratio(head.count, head.denominator) }}</b>
+  of training positives. Frequent epitopes carry more weight in scores pooled across rows.</p>
+  <p>In external testing, <b>{{ ratio(rare.count, rare.denominator) }}</b> of distinct epitopes
+  have just one positive example each, limiting the evidence for per-epitope evaluation.</p>
+  {% for name, group in s.epitope_abundance.items() %}
+  <details><summary>{{ split_labels[name] }} · {{ "{:,}".format(group.distinct_epitopes) }} distinct epitopes</summary>
+    <table>
+      <tr><th>Positives per epitope</th><th>Distinct epitopes / split epitopes</th></tr>
+      {% for n, count in group.distribution.items() %}
+      <tr><td>{{ "{:,}".format(n | int) }}</td><td>{{ ratio(count, group.distinct_epitopes) }}</td></tr>
+      {% else %}<tr><td colspan="2">No available data</td></tr>{% endfor %}
+    </table>
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+<footer>TCRkit {{ s.version }} · IPD-IMGT/HLA {{ s.hla_release }} · {{ "Checked CSV export" if build else "User input only" }}</footer>
 </main>
 </html>

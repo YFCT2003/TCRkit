@@ -1,4 +1,4 @@
-"""Headless SVG views of the aggregate input counts."""
+"""Headless SVG views of input quality and checked CSV statistics."""
 from collections.abc import Iterator
 from io import BytesIO
 
@@ -12,6 +12,7 @@ TEAL = "#08786f"
 BLUE = "#6585af"
 GRID = "#e6edf1"
 EMPTY = "No available data"
+SPLIT_LABELS = {"train": "Train", "internal_test": "Internal", "external_test": "External"}
 STEPS = {
     "label": "Non-positive label",
     "cdr3_invalid": "Invalid CDR3β",
@@ -131,18 +132,104 @@ def _flow(stats: dict) -> Figure:
     return fig
 
 
-def draw_inputs(summary: dict) -> Iterator[tuple[str, bytes]]:
+def _split_summary(stats: dict) -> Figure:
+    total = stats["total_positives"]
+    fig = Figure(figsize=(9, 4))
+    fig.text(.03, .91, "Positive triplets by split", fontsize=14, weight="bold")
+    fig.text(.03, .84, "Bars show positive shares. Vertical marks show targets.",
+             color=MUTED)
+    fig.text(.84, .84, "Actual / total", ha="right", color=MUTED)
+    fig.text(.974, .84, "Target", ha="right", color=MUTED)
+    ax = fig.add_axes([.17, .48, .43, .32])
+    ax.set_axis_off()
+    ax.set_xlim(0, 1)
+    ax.set_ylim(2.5, -.5)
+    columns = [("Positives", "positives"), ("Presumed neg.", "presumed_negatives"),
+               ("Rows", "rows"), ("CDR3β", "distinct_cdr3b"), ("Epitopes", "distinct_epitopes"),
+               ("HLA", "distinct_hla")]
+    fig.text(.03, .39, "Exported rows", weight="bold")
+    fig.text(.62, .39, "Distinct values across both labels", weight="bold")
+    for j, (title, _) in enumerate(columns):
+        fig.text(.28 + .137 * j, .31, title, ha="right", color=MUTED)
+    for i, (name, split) in enumerate(stats["splits"].items()):
+        target = split["target_share"]
+        ax.barh(i, 1, height=.48, color=GRID)
+        ax.barh(i, split["positive_share"] or 0, height=.48, color=TEAL)
+        ax.vlines(target, i - .34, i + .34, color=INK, linewidth=2)
+        ax.text(-.32, i, SPLIT_LABELS[name], va="center")
+        ax.text(1.56, i, ratio(split["positives"], total), va="center", ha="right")
+        ax.text(1.87, i, f"{target:.2%}", va="center", ha="right", color=MUTED)
+        y = .23 - .085 * i
+        fig.text(.03, y, SPLIT_LABELS[name])
+        for j, (_, key) in enumerate(columns):
+            fig.text(.28 + .137 * j, y, f"{split[key]:,}", ha="right")
+    return fig
+
+
+def _abundance(stats: dict) -> Figure:
+    fig = Figure(figsize=(9, 4.9))
+    fig.text(.03, .93, "Epitope abundance across HLA alleles", fontsize=14, weight="bold")
+    maximum = max((int(k) for group in stats.values() for k in group["distribution"]), default=1)
+    # A common x scale keeps the panels comparable even with a long tail.
+    log_scale = maximum > 20
+    fig.text(.03, .87, "Share of distinct epitopes at each observed number of positive triplets.",
+             color=MUTED)
+    for i, (name, group) in enumerate(stats.items()):
+        left = .085 + .32 * i
+        fig.text(left + .11, .77, SPLIT_LABELS[name], ha="center", weight="bold")
+        ax = fig.add_axes([left, .41, .22, .30])
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", color=GRID)
+        ax.set_yticks([0, .5, 1], ["0%", "50%", "100%"])
+        ax.set_ylim(0, 1.08)
+        if log_scale:
+            ax.set_xscale("log")
+            ax.set_xlim(.8, maximum * 1.25)
+            ticks = [10**j for j in range(len(str(maximum)))]
+            ax.set_xticks(ticks, [str(k) if k < 1000 else f"{k // 1000}k" for k in ticks],
+                           fontsize=9)
+            ax.minorticks_off()
+        else:
+            ax.set_xlim(.5, maximum + .5)
+            ax.set_xticks(range(1, maximum + 1, (maximum + 4) // 5))
+        total = group["distinct_epitopes"]
+        if total:
+            x = [int(k) for k in group["distribution"]]
+            y = [n / total for n in group["distribution"].values()]
+            ax.vlines(x, 0, y, color=BLUE, linewidth=2)
+            ax.scatter(x, y, s=22, color=TEAL, clip_on=False, zorder=3)
+        else:
+            ax.text(.5, .5, EMPTY, transform=ax.transAxes, ha="center")
+    xlabel = "Positive triplets per epitope" + (" (log scale)" if log_scale else "")
+    fig.text(.51, .30, xlabel, ha="center", color=MUTED)
+    for j, (title, key) in enumerate([("Top 1", "top_1"), ("Top 10", "top_10"),
+                                      ("Singletons", "singletons")]):
+        y = .21 - .08 * j
+        fig.text(.025, y, title, color=MUTED, fontsize=9)
+        for i, group in enumerate(stats.values()):
+            metric = group[key]
+            fig.text(.32 + .32 * i, y, ratio(metric["count"], metric["denominator"]),
+                     ha="right", fontsize=9)
+    return fig
+
+
+def _views(summary: dict) -> Iterator[tuple[str, Figure]]:
+    yield "cdr3_length", _lengths(summary["cdr3_length"], receptor=True)
+    yield "epitope_length", _lengths(summary["epitope_length"], receptor=False)
+    yield "hla_distribution", _hla(summary["hla"])
+    yield "cleaning_flow", _flow(summary["cleaning"])
+    if summary["mode"] == "build":
+        yield "split_summary", _split_summary(summary["split_summary"])
+        yield "epitope_abundance", _abundance(summary["epitope_abundance"])
+
+
+def draw_figures(summary: dict) -> Iterator[tuple[str, bytes]]:
     """Render selectable text without pyplot, a display server or a global backend switch."""
     with rc_context({"svg.fonttype": "none", "svg.hashsalt": "tcrkit", "font.size": 10,
                      "text.color": INK, "axes.labelcolor": MUTED, "xtick.color": MUTED,
                      "ytick.color": MUTED, "axes.linewidth": 0, "xtick.major.size": 0,
                      "ytick.major.size": 0, "text.usetex": False}):
-        for name, fig in (
-            ("cdr3_length", _lengths(summary["cdr3_length"], receptor=True)),
-            ("epitope_length", _lengths(summary["epitope_length"], receptor=False)),
-            ("hla_distribution", _hla(summary["hla"])),
-            ("cleaning_flow", _flow(summary["cleaning"])),
-        ):
+        for name, fig in _views(summary):
             stream = BytesIO()
             fig.savefig(stream, format="svg", metadata={"Date": None})
             yield name, stream.getvalue()

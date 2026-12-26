@@ -31,9 +31,14 @@ def _write_csv(path, rows):
         writer.writerows(rows)
 
 
-def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("output")) -> None:
+def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("output"),
+              report: bool = False) -> None:
     if output.exists() or output.is_symlink():
         raise InputError(f"{output} already exists. Choose a new directory with --out.")
+    if report:
+        from tcrkit.reporting.report import require_report_dependencies, write_build_report
+
+        require_report_dependencies()
     user, references = read_inputs(data, refs)
     print("CDR3B uses the leading C heuristic. Trimmed sequences starting with C "
           "may miss padding and complete non-C sequences may receive extra C/F.")
@@ -60,7 +65,7 @@ def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("outp
     except InputError as exc:
         raise InputError(f"{data.path}: {exc}") from exc
 
-    # A same-filesystem directory rename publishes all three files in one step.
+    # Check only the CSVs, then publish the entire directory in one rename.
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent, prefix=".tcrkit-") as work:
         staged = Path(work) / "output"
@@ -69,11 +74,15 @@ def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("outp
             rows = plan.positives.loc[plan.positives["split"] == split]
             _write_csv(staged / f"{split}.csv", _paired_rows(rows, replacements, sequences))
         counts = check_csvs(staged, cleaned, references, plan.donors)
+        if report:
+            write_build_report(staged, data, cleaned, list(zip(refs, references, strict=True)))
         staged.rename(output)
 
     print("Independent checks passed for supplied comparable data. "
           "Label=0 denotes generated presumed negatives.")
     print_message(f"Output: {output}", sys.stdout)
+    if report:
+        print_message(f"Report: {output / 'report' / 'report.html'}", sys.stdout)
     total = sum(counts.values())
     for split, count in counts.items():
         share = count / total
