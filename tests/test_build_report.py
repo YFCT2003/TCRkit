@@ -21,7 +21,7 @@ from tcrkit.reporting import report
 TARGETS = {"train": .8, "internal_test": .1, "external_test": .1}
 CSVS = {f"{name}.csv" for name in TARGETS}
 FIGURES = ["cdr3_length", "epitope_length", "hla_distribution", "cleaning_flow",
-           "split_summary", "epitope_abundance"]
+           "split_summary", "epitope_abundance", "sequence_overlap", "nearest_distance"]
 # SHA-256 of the original synthetic exports in split order, independent of local files.
 BASELINE = {
     "many": (

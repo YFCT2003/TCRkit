@@ -58,7 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--ref", type=_source, action="append", required=True,
                        metavar="TRAIN.csv", help="start one reference with its own columns")
     build.add_argument("--report", action="store_true",
-                       help="include an offline input, split and epitope report in report/")
+                       help="include an offline report on inputs, splits, epitope abundance "
+                            "and sequence distances in report/")
     columns = (
         ("cdr3b", "confirmed beta-chain CDR3 (required for every file)"),
         ("epitope", "epitope (required for every file)"),

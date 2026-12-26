@@ -67,7 +67,7 @@ def write_build_report(staged: Path, data: CsvInput, cleaned: pd.DataFrame,
             "seed": defaults.SEED, "checks": "passed",
             "min_cdr3_distance": defaults.MIN_CDR3_DISTANCE,
             "min_epitope_distance": defaults.MIN_EPITOPE_DISTANCE,
-            **input_statistics(data, cleaned, references), **split_statistics(staged),
+            **input_statistics(data, cleaned, references), **split_statistics(staged, references),
         }
         write_report(staged / "report", summary)
     except Exception as exc:

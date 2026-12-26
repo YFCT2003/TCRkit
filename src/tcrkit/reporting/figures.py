@@ -1,9 +1,13 @@
 """Headless SVG views of input quality and checked CSV statistics."""
 from collections.abc import Iterator
 from io import BytesIO
+from math import log1p
+from textwrap import wrap
 
 from matplotlib import rc_context
+from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator
 
 INK = "#19354a"
@@ -13,6 +17,8 @@ BLUE = "#6585af"
 GRID = "#e6edf1"
 EMPTY = "No available data"
 SPLIT_LABELS = {"train": "Train", "internal_test": "Internal", "external_test": "External"}
+FIELDS = {"cdr3b": "CDR3β", "epitope": "Epitope"}
+HEAT = LinearSegmentedColormap.from_list("share", ["#f1f5f7", "#93d5cb", TEAL])
 STEPS = {
     "label": "Non-positive label",
     "cdr3_invalid": "Invalid CDR3β",
@@ -213,6 +219,99 @@ def _abundance(stats: dict) -> Figure:
     return fig
 
 
+def _sequence_figure(title, caption, references, width, body_height):
+    labels = SPLIT_LABELS.copy()
+    legend = []
+    for i, (key, file) in enumerate(references.items(), 1):
+        labels[key] = f"Ref {i}"
+        legend.extend(wrap(f"Ref {i} · {file['filename']}", width=80))
+    height = body_height + .23 * len(legend) + .15
+    fig = Figure(figsize=(width, height))
+    fig.text(.03, 1 - .32 / height, title, weight="bold", fontsize=14)
+    fig.text(.03, 1 - .58 / height, caption, color=MUTED)
+    for i, line in enumerate(legend):
+        fig.text(.03, 1 - (body_height + .23 * (i + 1)) / height, line,
+                 color=MUTED, fontsize=9, parse_math=False)
+    return fig, labels
+
+
+def _cell(ax, x, y, value, text, key):
+    ax.add_patch(Rectangle((x - .5, y - .5), 1, 1, facecolor=HEAT(float(value)),
+                           edgecolor="white", linewidth=1.5))
+    ax.text(x, y, text, ha="center", va="center", fontsize=9,
+            color="white" if value > .75 else INK, gid=key)
+
+
+def _sequence_overlap(stats: dict) -> Figure:
+    size = len(stats["cdr3b"]["intersection"])
+    width = max(9, 2.3 + 1.34 * size)
+    fig, labels = _sequence_figure(
+        "Shared sequences", "Distinct matches. Diagonals show set sizes. Shading uses a log scale per panel.",
+        stats["references"], width, 1.5 + .44 * size)
+    height = fig.get_figheight()
+    for i, (field, title) in enumerate(FIELDS.items()):
+        matrix = stats[field]["intersection"]
+        peak = max(matrix[k][k] for k in matrix) or 1
+        left = i * .5 + .93 / width
+        ax = fig.add_axes([left, 1 - (1.36 + .44 * size) / height,
+                           .5 - 1.12 / width, .44 * size / height])
+        ax.set_xlim(-.5, size - .5)
+        ax.set_ylim(size - .5, -.5)
+        ax.set_xticks(range(size), labels.values(), fontsize=9)
+        ax.xaxis.tick_top()
+        ax.set_yticks(range(size), labels.values(), fontsize=9)
+        ax.set_title(title, weight="bold", pad=10, color=INK)
+        for y, left_key in enumerate(matrix):
+            for x, right_key in enumerate(matrix):
+                count = matrix[left_key][right_key]
+                _cell(ax, x, y, log1p(count) / log1p(peak), f"{count:,}",
+                      f"{field}-{left_key}-{right_key}")
+    return fig
+
+
+def _nearest_distance(stats: dict, references: dict) -> Figure:
+    bins = {field: sorted({int(d) for targets in groups.values()
+                           for hist in targets.values() for d in hist["counts"]})
+            for field, groups in stats.items()}
+    width = max(9, 2.75 + .7 * max(map(len, bins.values())))
+    rows = 2 * (1 + len(references))
+    panel = .76 + .49 * rows
+    fig, labels = _sequence_figure(
+        "Nearest Levenshtein distance",
+        "Each cell shows the count and share of distinct queries at that minimum edit distance.",
+        references, width, .75 + 2 * panel)
+    height = fig.get_figheight()
+    for i, (field, title) in enumerate(FIELDS.items()):
+        top = .75 + i * panel
+        fig.text(.03, 1 - (top + .15) / height, title, weight="bold", fontsize=12)
+        fig.text(.03, 1 - (top + .43) / height, "Query → Target", color=MUTED)
+        fig.text(2.38 / width, 1 - (top + .43) / height, "n", ha="right", color=MUTED)
+        ax = fig.add_axes([2.5 / width, 1 - (top + .54 + .49 * rows) / height,
+                           1 - 2.75 / width, .49 * rows / height])
+        ax.set_xlim(-.5, len(bins[field]) - .5)
+        ax.set_ylim(rows - .5, -.5)
+        ax.set_xticks(range(len(bins[field])), [str(d) for d in bins[field]])
+        ax.xaxis.tick_top()
+        ax.set_yticks([])
+        y = 0
+        for query, targets in stats[field].items():
+            for target, hist in targets.items():
+                n = hist["denominator"]
+                ax.text(-2.23 / (width - 2.75), y, f"{labels[query]} → {labels[target]}",
+                        va="center", transform=ax.get_yaxis_transform())
+                ax.text(-.12 / (width - 2.75), y, f"{n:,}", ha="right", va="center",
+                        transform=ax.get_yaxis_transform())
+                if n:
+                    for x, d in enumerate(bins[field]):
+                        count = hist["counts"].get(str(d), 0)
+                        share = count / n
+                        _cell(ax, x, y, share, f"{count:,}\n{share:.2%}", f"{field}-{query}-{target}-{d}")
+                else:
+                    ax.text(.5, y, EMPTY, ha="center", va="center", transform=ax.get_yaxis_transform())
+                y += 1
+    return fig
+
+
 def _views(summary: dict) -> Iterator[tuple[str, Figure]]:
     yield "cdr3_length", _lengths(summary["cdr3_length"], receptor=True)
     yield "epitope_length", _lengths(summary["epitope_length"], receptor=False)
@@ -221,6 +320,9 @@ def _views(summary: dict) -> Iterator[tuple[str, Figure]]:
     if summary["mode"] == "build":
         yield "split_summary", _split_summary(summary["split_summary"])
         yield "epitope_abundance", _abundance(summary["epitope_abundance"])
+        yield "sequence_overlap", _sequence_overlap(summary["sequence_overlap"])
+        yield "nearest_distance", _nearest_distance(summary["nearest_distance"],
+                                                    summary["sequence_overlap"]["references"])
 
 
 def draw_figures(summary: dict) -> Iterator[tuple[str, bytes]]:

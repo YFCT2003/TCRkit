@@ -71,7 +71,8 @@ footer { color:#526b80; font-size:.9rem }
 <header>
   <strong>TCRkit</strong>
   <nav><a href="#cdr3">CDR3β</a><a href="#epitope">Epitope</a><a href="#hla">HLA</a><a href="#flow">Eligibility</a>
-    {% if build %}<a href="#splits">Splits</a><a href="#abundance">Abundance</a>{% endif %}
+    {% if build %}<a href="#splits">Splits</a><a href="#abundance">Abundance</a>
+    <a href="#overlap">Overlap</a><a href="#distance">Distance</a>{% endif %}
   </nav>
 </header>
 <p><small>{{ "CHECKED CSV EXPORT" if build else "INPUT INSPECTION" }}</small></p>
@@ -232,6 +233,77 @@ The input distributions and eligibility counts describe the user table unless a 
       {% for n, count in group.distribution.items() %}
       <tr><td>{{ "{:,}".format(n | int) }}</td><td>{{ ratio(count, group.distinct_epitopes) }}</td></tr>
       {% else %}<tr><td colspan="2">No available data</td></tr>{% endfor %}
+    </table>
+  </details>
+  {% endfor %}
+</section>
+{% set overlap = s.sequence_overlap %}
+{% set fields = [("cdr3b", "CDR3β"), ("epitope", "Epitope")] %}
+{% macro source(key) -%}
+  {% if key in split_labels %}{{ split_labels[key] }}{% else %}{{ key.replace("_", " ") | capitalize }} · {{ overlap.references[key].filename }}{% endif %}
+{%- endmacro %}
+<section id="overlap">
+  <h2><span>07</span>Sequence overlap</h2>
+  <p>Each diagonal counts distinct sequences in one source. Other cells count distinct sequences
+  shared by two sources. Training shares
+  <b>{{ "{:,}".format(overlap.epitope.intersection.train.internal_test) }}</b> epitopes with internal testing
+  and <b>{{ "{:,}".format(overlap.epitope.intersection.train.external_test) }}</b> with external testing.</p>
+  {{ chart("sequence_overlap", "Exact CDR3β and epitope intersections by split and reference") }}
+  <p>Figures 7 and 8 use positives and presumed negatives in the checked CSVs. The independent
+  isolation checks also cover unused donors. Each reference contributes all comparable sequences,
+  including negative and unlabelled rows and lengths outside the task range.
+  Each field is normalized and deduplicated separately.</p>
+  <div class="scroll"><table>
+    <tr><th>Reference</th><th>Non-comparable CDR3β / rows</th><th>Non-comparable epitope / rows</th></tr>
+    {% for key, file in overlap.references.items() %}
+    <tr><td>{{ source(key) }}</td><td>{{ ratio(file.non_comparable.cdr3b, file.rows) }}</td>
+      <td>{{ ratio(file.non_comparable.epitope, file.rows) }}</td></tr>
+    {% endfor %}
+  </table></div>
+  <p>Training can overlap any reference. References can overlap each other.
+  Internal epitopes must occur in training and may overlap references.
+  External epitopes must be at least {{ s.min_epitope_distance }} edits from training, internal testing
+  and each reference. Test CDR3β sequences must be at least {{ s.min_cdr3_distance }} edits from
+  every other split and each reference.</p>
+  <details><summary>Exact matches and one-edit pairs by source</summary>
+    <p>Each combination of a distinct left and right sequence counts once. A sequence with two
+    one-edit neighbours contributes two pairs. Each source pair appears once.</p>
+    {% for field, label in fields %}
+    <table>
+      <caption>{{ label }}</caption>
+      <tr><th>Left</th><th>Right</th><th>Shared sequences</th><th>One-edit pairs</th></tr>
+      {% for pair in overlap[field].one_edit_pairs %}
+      <tr><td>{{ source(pair.left) }}</td><td>{{ source(pair.right) }}</td>
+        <td>{{ "{:,}".format(overlap[field].intersection[pair.left][pair.right]) }}</td>
+        <td id="pairs-{{ field }}-{{ pair.left }}-{{ pair.right }}">{{ "{:,}".format(pair.count) }}</td></tr>
+      {% endfor %}
+    </table>
+    {% endfor %}
+  </details>
+</section>
+<section id="distance">
+  <h2><span>08</span>Nearest edit distance</h2>
+  <p>Each distinct test sequence contributes once per target, even when several sequences tie
+  for the closest match. Each insertion, deletion or substitution costs one edit.
+  The denominator <i>n</i> counts queries with a comparable target in that direction.</p>
+  {{ chart("nearest_distance", "Nearest edit counts and percentages from each test split to training and each reference") }}
+  {% set internal = s.nearest_distance.epitope.internal_test.train %}
+  {% set external = s.nearest_distance.cdr3b.external_test.train %}
+  <p>Internal epitopes with an exact training match · <b>{{ ratio(internal.counts["0"], internal.denominator) }}</b>.
+  External CDR3β sequences at the minimum permitted training distance of {{ s.min_cdr3_distance }} edits ·
+  <b>{{ ratio(external.counts.get(s.min_cdr3_distance | string, 0), external.denominator) }}</b>.</p>
+  {% for field, label in fields %}
+  <details><summary>{{ label }} · nearest distances by direction</summary>
+    <table>
+      <tr><th>Query</th><th>Target</th><th>Edits</th><th>Queries / available queries</th></tr>
+      {% for query, targets in s.nearest_distance[field].items() %}
+      {% for target, hist in targets.items() %}
+      {% for d, count in hist.counts.items() %}
+      <tr><td>{{ source(query) }}</td><td>{{ source(target) }}</td><td>{{ d }}</td>
+        <td id="distance-{{ field }}-{{ query }}-{{ target }}-{{ d }}">{{ ratio(count, hist.denominator) }}</td></tr>
+      {% endfor %}
+      {% endfor %}
+      {% endfor %}
     </table>
   </details>
   {% endfor %}

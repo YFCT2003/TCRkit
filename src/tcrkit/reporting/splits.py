@@ -1,9 +1,13 @@
-"""Split sizes and positive epitope abundance from the checked exports (figures 5–6)."""
+"""Split sizes, positive epitope abundance and sequence comparisons (figures 5–8)."""
 import csv
 from collections import Counter
 from pathlib import Path
 
+import pandas as pd
+
 from tcrkit import defaults
+from tcrkit.readers import CsvInput
+from tcrkit.reporting.sequences import sequence_statistics
 
 
 def _share(count: int, denominator: int) -> dict:
@@ -27,9 +31,10 @@ def _abundance(counts: Counter[str]) -> dict:
     }
 
 
-def split_statistics(directory: Path) -> dict:
+def split_statistics(directory: Path, references: list[tuple[CsvInput, pd.DataFrame]]) -> dict:
     """Count both labels for output diversity and only positive triplets for abundance."""
     splits, abundance = {}, {}
+    exports = {"cdr3b": {}, "epitope": {}}
     for name in defaults.SPLITS:
         receptors, epitopes, alleles = set(), set(), set()
         counts = Counter()
@@ -44,6 +49,8 @@ def split_statistics(directory: Path) -> dict:
                 else:
                     negatives += 1
         positives = counts.total()
+        exports["cdr3b"][name] = receptors
+        exports["epitope"][name] = epitopes
         splits[name] = {
             "positives": positives, "presumed_negatives": negatives, "rows": positives + negatives,
             "distinct_cdr3b": len(receptors), "distinct_epitopes": len(epitopes),
@@ -54,4 +61,4 @@ def split_statistics(directory: Path) -> dict:
     for split in splits.values():
         split["positive_share"] = split["positives"] / total if total else None
     return {"split_summary": {"total_positives": total, "splits": splits},
-            "epitope_abundance": abundance}
+            "epitope_abundance": abundance, **sequence_statistics(exports, references)}
