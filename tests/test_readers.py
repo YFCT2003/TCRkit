@@ -314,12 +314,12 @@ def test_all_plan_examples_and_invalid_sequences_on_both_sides(inputs, capsys):
     assert capsys.readouterr().out.count("kept=5 padded=3 invalid=4") == 2
 
 
-def test_build_only_cli(capsys):
+def test_build_and_inspect_cli(capsys):
     with pytest.raises(SystemExit) as e:
         main(["--help"])
     assert e.value.code == 0
     help_text = capsys.readouterr().out
-    assert "build" in help_text
+    assert "build" in help_text and "inspect" in help_text
     for legacy in ("validate", "sample", "audit"):
         assert legacy not in help_text.lower()
     with pytest.raises(SystemExit) as e:

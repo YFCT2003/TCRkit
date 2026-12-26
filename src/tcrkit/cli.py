@@ -1,4 +1,4 @@
-"""Build three checked CSVs from user and reference training data."""
+"""Inspect a labelled CSV or build three checked CSVs with references."""
 from __future__ import annotations
 
 import argparse
@@ -47,35 +47,51 @@ def main(argv: list[str] | None = None) -> int:
                "[--hla COL] [--label COL] [--chain COL] [--species COL] [--ref ...] [--out DIR]"),
         description="Column options apply to the preceding file. Start each reference with --ref.",
     )
-    build.add_argument("data", type=_source, metavar="USER.csv", help="labelled user records")
+    inspect = sub.add_parser(
+        "inspect", help="write an offline input quality report", allow_abbrev=False,
+        usage=("%(prog)s USER.csv --cdr3b COL --epitope COL --hla COL --label COL "
+               "[--chain COL] [--species COL] [--out DIR]"),
+        description="Inspect user data alone. No references, splitting or leakage checks.",
+    )
+    inspect.set_defaults(ref=None)
     build.add_argument("--ref", type=_source, action="append", required=True,
                        metavar="TRAIN.csv", help="start one reference with its own columns")
-    for flag, meaning in (
+    columns = (
         ("cdr3b", "confirmed beta-chain CDR3 (required for every file)"),
         ("epitope", "epitope (required for every file)"),
         ("hla", "HLA allele (required for user data)"),
         ("label", "binding label, 1 or 0 (required for user data)"),
         ("chain", "chain identifier (optional)"),
         ("species", "TCR species (optional)"),
-    ):
-        build.add_argument(f"--{flag}", action=_Column, metavar="COL", help=meaning)
-    build.add_argument("--out", type=Path, default=Path("output"), metavar="DIR",
-                       help="new output directory (default: output/). Never overwrites.")
+    )
+    for command, directory in ((build, "output"), (inspect, "inspect")):
+        command.add_argument("data", type=_source, metavar="USER.csv", help="labelled user records")
+        for flag, meaning in columns:
+            command.add_argument(f"--{flag}", action=_Column, metavar="COL", help=meaning)
+        command.add_argument("--out", type=Path, default=Path(directory), metavar="DIR",
+                             help="new output directory (default: %(default)s/). Never overwrites.")
+    if argv is None:
+        argv = sys.argv[1:]
     try:
         args = parser.parse_args(argv)
-        build_csv(args.data, args.ref, output=args.out)
+        if args.command == "inspect":
+            from tcrkit.reporting.report import inspect_csv
+
+            inspect_csv(args.data, output=args.out)
+        else:
+            build_csv(args.data, args.ref, output=args.out)
     except InputError as exc:
-        print_message(f"tcrkit build: {exc}", sys.stderr)
+        print_message(f"tcrkit {argv[0]}: {exc}", sys.stderr)
         return EXIT_INPUT_ERROR
     except Infeasible as exc:
         print_message(f"tcrkit build: {args.data.path}: {exc}", sys.stderr)
         return 2
     except KeyError as exc:
-        print(f"tcrkit build: {args.data.path}: missing required build index entry {exc}. "
+        print(f"tcrkit {args.command}: {args.data.path}: missing required {args.command} index entry {exc}. "
               "Output not published. Report this internal error.", file=sys.stderr)
         return 3
     except (CheckError, OSError, csv.Error, UnicodeError, RuntimeError) as exc:
-        print_message(f"tcrkit build: {args.data.path}: output not published: {exc}", sys.stderr)
+        print_message(f"tcrkit {args.command}: {args.data.path}: output not published: {exc}", sys.stderr)
         return 3
     return 0
 

@@ -18,17 +18,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["hypothesis", "pytest"]
+dev = ["hypothesis", "pytest", "matplotlib", "Jinja2"]
+report = ["matplotlib", "Jinja2", "umap-learn"]
 
 [project.scripts]
 tcrkit = "tcrkit.cli:main"
 
 [tool.setuptools]
-packages = ["tcrkit", "tcrkit._resources"]
+packages = ["tcrkit", "tcrkit.reporting", "tcrkit._resources"]
 package-dir = {"" = "src", "tcrkit._resources" = "resources"}
 include-package-data = false
 
 [tool.setuptools.package-data]
+"tcrkit.reporting" = ["templates/*.html"]
 "tcrkit._resources" = [
     "ipd_imgt_hla/3.66.0.source.json",
     "ipd_imgt_hla/3.66.0/Allelelist.txt",

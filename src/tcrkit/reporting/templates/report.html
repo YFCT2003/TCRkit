@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Input quality · {{ s.files[0].filename }} · TCRkit</title>
+<style>
+* { box-sizing:border-box }
+body { margin:auto; background:#f4f7f8; color:#19354a; font:16px/1.55 system-ui,sans-serif }
+main { max-width:1000px; margin:auto; padding:0 24px 3rem }
+header, nav, .metrics { display:flex; align-items:center; gap:1.2rem; flex-wrap:wrap }
+header { justify-content:space-between; padding:1.2rem 0; border-bottom:1px solid #cedbe1 }
+header strong { font-size:1.25rem; letter-spacing:-.04em }
+a, summary { color:#076b64; font-weight:600; text-underline-offset:4px }
+nav { font-size:.9rem }
+h1, h2 { letter-spacing:-.035em; line-height:1.2; margin:.4rem 0 1rem }
+h1 { font-size:clamp(2rem,5vw,3rem) }
+h2 { font-size:1.65rem }
+h2 span, small { color:#08786f; font-size:.8rem; font-weight:700; letter-spacing:.09em }
+h2 span { margin-right:1rem }
+section, .metrics { background:white; border:1px solid #dbe5e9; border-radius:12px; padding:2rem; margin:1.25rem 0 }
+.metrics { background:#19354a; color:#dbecf1; padding:1.4rem 2rem }
+.metrics div { flex:1; min-width:130px; font-size:.87rem }
+.metrics b { display:block; color:white; font-size:1.9rem; font-variant-numeric:tabular-nums }
+.note { padding:.2rem 1rem; border-left:4px solid #d69236; background:#fffaef }
+p { margin:.65rem 0; overflow-wrap:anywhere }
+img { display:block; width:100%; min-width:540px }
+.scroll, details { overflow-x:auto }
+.scroll { margin:1.2rem 0; border-block:1px solid #e6edf1 }
+details { margin:.6rem 0 }
+summary { cursor:pointer; padding:.4rem 0 }
+table { width:100%; border-collapse:collapse; font-size:.92rem; margin:.65rem 0 }
+td, th { text-align:right; padding:.5rem .7rem; border-bottom:1px solid #e6edf1; font-variant-numeric:tabular-nums }
+th, tr:nth-child(even) { background:#f4f7f8 }
+td:first-child, th:first-child { text-align:left }
+tr:target td { background:#fff1cf }
+tr:target { scroll-margin-top:6rem }
+td:first-child { overflow-wrap:anywhere }
+code { overflow-wrap:anywhere }
+footer { color:#526b80; font-size:.9rem }
+@media(max-width:660px) { main, section, .metrics { padding:1rem } header { padding-top:0 } }
+@media print { body { background:white } .scroll, tr { break-inside:avoid } .metrics, .metrics b { color:#19354a } }
+</style>
+{% set user = s.files[0] %}
+{% set flow = s.cleaning %}
+{% set c = s.cdr3_length %}
+{% set e = s.epitope_length %}
+{% set h = s.hla %}
+{% macro chart(name, description) %}
+<div class="scroll"><img alt="{{ description }}" src="data:image/svg+xml;base64,{{ images[name] }}"></div>
+{% endmacro %}
+{% macro distribution(label, counts, total, unit) %}
+<details>
+  <summary>{{ label }}</summary>
+  {% if counts and total %}
+  <table>
+    <tr><th>{{ unit }}</th><th>Rows / {{ "{:,}".format(total) }} rows</th></tr>
+    {% for key, count in counts.items() %}
+    <tr><td>{{ key }}</td><td>{{ ratio(count, total) }}</td></tr>
+    {% endfor %}
+  </table>
+  {% elif not total %}<p>No available data</p>
+  {% else %}<p>No matching rows.</p>{% endif %}
+</details>
+{% endmacro %}
+<main>
+<header>
+  <strong>TCRkit</strong>
+  <nav><a href="#cdr3">CDR3β</a><a href="#epitope">Epitope</a><a href="#hla">HLA</a><a href="#flow">Eligibility</a></nav>
+</header>
+<p><small>INPUT INSPECTION</small></p>
+<h1>Input quality report</h1>
+<p>{{ user.filename }} · Target criteria · Human TCRs · HLA-A, B or C · {{ e.task_length }}-mer epitopes · CDR3β {{ c.task_range | join("–") }} aa</p>
+<div class="metrics">
+  {% for label, value in [("Input rows", user.rows), ("Positive triplets", flow.positive_triplets),
+                           ("Eligible donor rows", flow.donor_rows), ("Distinct donors", flow.distinct_donors)] %}
+  <div><b>{{ "{:,}".format(value) }}</b>{{ label }}</div>
+  {% endfor %}
+</div>
+{% if not flow.positive_triplets %}
+{% set stop = flow.steps | selectattr("remaining", "equalto", 0) | first %}
+<div class="note"><p><b>No eligible positives.</b> The
+<a href="#exclude-{{ stop.step }}">{{ steps[stop.step] }}</a> step removed the last
+{{ "{:,}".format(stop.excluded) }} {{ "row" if stop.excluded == 1 else "rows" }}.
+Review the column mapping and exclusion counts below.</p></div>
+{% endif %}
+<p>No reference evidence was included. Additional positive targets in reference files can change multi-target exclusions and eligibility for both roles.</p>
+<p>Leakage checks were not run. No splits or presumed negatives were generated.</p>
+{% if s.species.mapped %}
+<p>Species declarations among input rows · Human {{ "{:,}".format(s.species.human) }} · Other {{ "{:,}".format(s.species.other) }} · Missing species {{ "{:,}".format(s.species.missing) }}.
+{% if s.species.missing %}Blank values pass the species filter. Verify human origin separately for those rows.{% endif %}</p>
+{% else %}
+<p>Species was not mapped. No species filter was applied. Verify human TCR origin or supply <code>--species</code>.</p>
+{% endif %}
+<details><summary>Column mapping</summary>
+  {% for key, value in user.columns.items() %}<p><code>--{{ key }}</code> → {{ value }}</p>{% endfor %}
+</details>
+<section id="cdr3">
+  <h2><span>01</span>Receptor length</h2>
+  <p>Within range after normalization among valid CDR3β rows · <b>{{ ratio(c.in_range, c.valid_rows) }}</b>.
+  Both length distributions count the same valid input rows, including repeats and both labels.</p>
+  {{ chart("cdr3_length", "CDR3β length before and after padding") }}
+  <p>The leading C heuristic preserves valid sequences starting with C and adds C and F to the ends of others.
+  Trimmed sequences starting with C may miss padding. Complete sequences starting with another residue may receive extra residues.</p>
+  <div class="scroll"><table>
+    <tr><th>File</th><th>Kept</th><th>C/F added</th><th>Invalid</th></tr>
+    {% for file in s.files %}
+    <tr><td>{{ file.filename }}</td>
+      {% for key in ["kept", "padded", "invalid"] %}<td>{{ ratio(file.cdr3.counts[key], file.rows) }}</td>{% endfor %}
+    </tr>
+    {% endfor %}
+  </table></div>
+  {{ distribution("Invalid CDR3β by reason", user.cdr3_invalid_reasons, user.rows, "Reason") }}
+  {{ distribution("Before padding", c.before, c.valid_rows, "Length (aa)") }}
+  {{ distribution("After padding", c.after, c.valid_rows, "Length (aa)") }}
+</section>
+<section id="epitope">
+  <h2><span>02</span>Epitope length</h2>
+  <p>{{ e.task_length }}-mers among valid epitope rows · <b>{{ ratio(e.in_range, e.valid_rows) }}</b>.
+  {% if e.valid_rows != user.rows %}Coverage across all input rows · {{ ratio(e.in_range, user.rows) }}.{% endif %}
+  Repeats count before filtering.</p>
+  {{ chart("epitope_length", "Epitope length in valid input rows") }}
+  {{ distribution("Invalid epitopes by reason", e.invalid_reasons, user.rows, "Reason") }}
+  {{ distribution("Length counts", e.counts, e.valid_rows, "Length (aa)") }}
+</section>
+<section id="hla">
+  <h2><span>03</span>HLA distribution</h2>
+  <p>Verified two-field alleles among all input rows · <b>{{ ratio(h.valid_rows, h.input_rows) }}</b>.
+  Each verified row contributes once, even if other fields are invalid.</p>
+  {{ chart("hla_distribution", "Top verified two-field alleles and remaining alleles") }}
+  <p>Share of verified rows by locus</p>
+  {% if h.valid_rows %}
+  <div class="scroll"><table><tr><th>HLA-A</th><th>HLA-B</th><th>HLA-C</th></tr>
+  <tr>{% for count in h.loci.counts.values() %}<td>{{ ratio(count, h.valid_rows) }}</td>{% endfor %}</tr></table></div>
+  {% else %}<p>No available data</p>{% endif %}
+  {{ distribution("Ineligible HLA by reason", h.invalid_reasons, h.input_rows, "Reason") }}
+</section>
+<section id="flow">
+  <h2><span>04</span>Positive eligibility</h2>
+  <p>Eligible positive triplets per input row · <b>{{ ratio(flow.positive_triplets, flow.input_rows) }}</b>.
+  Eligible rows with the same normalized CDR3β, epitope and two-field HLA contribute one triplet.</p>
+  {{ chart("cleaning_flow", "User rows remaining after each positive eligibility rule") }}
+  <p>Each row is removed at its first exclusion. All hits include earlier exclusions and can overlap.
+  Multi-target and conflict decisions use the complete user table before these steps.</p>
+  <div class="scroll"><table>
+    <tr><th>Exclusion</th><th>First exclusions</th><th>Remaining</th><th>All hits</th></tr>
+    {% for step in flow.steps %}
+    <tr id="exclude-{{ step.step }}"><td>{{ steps[step.step] }}</td><td>{{ "{:,}".format(step.excluded) }}</td>
+        <td>{{ "{:,}".format(step.remaining) }}</td><td>{{ "{:,}".format(step.all_hits) }}</td></tr>
+    {% endfor %}
+  </table></div>
+  {{ distribution("All positive exclusion codes", flow.reason_counts, flow.input_rows, "Reason") }}
+  <p><b>Eligible donor rows · {{ ratio(flow.donor_rows, flow.input_rows) }}</b> after donor triplet deduplication.
+  These rows provide {{ "{:,}".format(flow.distinct_donors) }} distinct normalized receptors.
+  Donors can have a different original peptide length or lack a verified target HLA. Eligibility does not imply use.</p>
+</section>
+<footer>TCRkit {{ s.version }} · IPD-IMGT/HLA {{ s.hla_release }} · User input only</footer>
+</main>
+</html>
