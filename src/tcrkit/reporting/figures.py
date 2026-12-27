@@ -312,6 +312,89 @@ def _nearest_distance(stats: dict, references: dict) -> Figure:
     return fig
 
 
+def _donor_shares(stats: dict, *, reuse: bool) -> Figure:
+    """Align each tier or observed use count across the three splits."""
+    if reuse:
+        title = "Uses per donor"
+        caption = "Each distinct CDR3β used in presumed negatives counts once within its split."
+        groups = {name: group["distribution"] for name, group in stats.items()}
+        prefix = "uses"
+    else:
+        title = "Donor tiers by split"
+        caption = "Each presumed negative counts once, including repeat uses of the same donor."
+        groups = stats
+        prefix = "tier"
+    bins = sorted({int(k) for group in groups.values() for k in group["counts"]})
+    height = 1.3 + .42 * len(bins) + (.85 if reuse else 0)
+    fig = Figure(figsize=(9, height))
+    fig.text(.03, 1 - .32 / height, title, weight="bold", fontsize=14)
+    fig.text(.03, 1 - .58 / height, caption, color=MUTED)
+    ax = fig.add_axes([.205, 1 - (1.1 + .42 * len(bins)) / height, .77, .42 * len(bins) / height])
+    ax.set_xlim(-.5, 2.5)
+    ax.set_ylim(len(bins) - .5, -.5)
+    ax.set_axis_off()
+    for y, k in enumerate(bins):
+        label = f"{k:,} use" + ("s" if k != 1 else "") if reuse else f"Tier {k}"
+        ax.text(-1.18, y, label, va="center")
+    for x, (name, hist) in enumerate(groups.items()):
+        center = .205 + (x + .5) * .77 / 3
+        fig.text(center, 1 - .95 / height, SPLIT_LABELS[name], ha="center", weight="bold")
+        total = hist["denominator"]
+        for y, k in enumerate(bins):
+            count = hist["counts"].get(str(k), 0)
+            _cell(ax, x, y, count / total if total else 0, ratio(count, total),
+                  f"{prefix}-{name}-{k}")
+        if reuse:
+            overlap = stats[name]["positive_overlap"]
+            maximum = stats[name]["max_uses"]
+            fig.text(center, .61 / height, f"{maximum:,}" if maximum else EMPTY,
+                     ha="center", gid=f"max-{name}")
+            fig.text(center, .26 / height, ratio(overlap["count"], total),
+                     ha="center", gid=f"overlap-{name}", fontsize=9)
+    if reuse:
+        fig.text(.03, .61 / height, "Maximum uses", color=MUTED)
+        fig.text(.03, .26 / height, "Also positive", color=MUTED)
+    return fig
+
+
+def _label_lengths(stats: dict, task_range: list[int]) -> Figure:
+    low, high = task_range
+    lengths = range(low, high + 1)
+    left, cell_width = 3.2, .71
+    width = left + cell_width * len(lengths) + .25
+    fig = Figure(figsize=(width, 4.6))
+    fig.text(.03, .92, "CDR3β length by label", fontsize=14, weight="bold")
+    fig.text(.03, .85, "Counts and shares by length (aa) within each split and label. Repeat uses count each time.",
+             color=MUTED)
+    fig.text((left - .12) / width, .75, "Rows", ha="right", color=MUTED)
+    ax = fig.add_axes([left / width, .055, cell_width * len(lengths) / width, .66])
+    ax.set_xlim(-.5, len(lengths) - .5)
+    ax.set_ylim(5.9, -.5)
+    ax.set_xticks(range(len(lengths)), [str(k) for k in lengths])
+    ax.xaxis.tick_top()
+    ax.set_yticks([])
+    # Keep the label and total columns separate even for large CSVs.
+    x_split = -.5 - (left - .32) / cell_width
+    x_label = -.5 - (left - 1.24) / cell_width
+    for i, (name, group) in enumerate(stats.items()):
+        for j, (key, label) in enumerate([("positive", "Positive"), ("presumed_negative", "Presumed neg.")]):
+            hist = group[key]
+            n = hist["denominator"]
+            y = 2.2 * i + j
+            ax.text(x_label, y, label, va="center", color=MUTED, fontsize=9)
+            if not j:
+                ax.text(x_split, y + .5, SPLIT_LABELS[name], va="center", weight="bold")
+            ax.text(-.5 - .12 / cell_width, y, f"{n:,}", va="center", ha="right",
+                    gid=f"{key}-{name}-total")
+            if n:
+                for x, length in enumerate(lengths):
+                    count = hist["counts"].get(str(length), 0)
+                    _cell(ax, x, y, count / n, f"{count:,}\n{count / n:.2%}", f"{key}-{name}-{length}")
+            else:
+                ax.text(.5, y, EMPTY, ha="center", va="center", transform=ax.get_yaxis_transform())
+    return fig
+
+
 def _views(summary: dict) -> Iterator[tuple[str, Figure]]:
     yield "cdr3_length", _lengths(summary["cdr3_length"], receptor=True)
     yield "epitope_length", _lengths(summary["epitope_length"], receptor=False)
@@ -323,6 +406,10 @@ def _views(summary: dict) -> Iterator[tuple[str, Figure]]:
         yield "sequence_overlap", _sequence_overlap(summary["sequence_overlap"])
         yield "nearest_distance", _nearest_distance(summary["nearest_distance"],
                                                     summary["sequence_overlap"]["references"])
+        yield "donor_distribution", _donor_shares(summary["donor_distribution"], reuse=False)
+        yield "donor_reuse", _donor_shares(summary["donor_reuse"], reuse=True)
+        yield "positive_negative_cdr3_length", _label_lengths(
+            summary["positive_negative_cdr3_length"], summary["cdr3_length"]["task_range"])
 
 
 def draw_figures(summary: dict) -> Iterator[tuple[str, bytes]]:

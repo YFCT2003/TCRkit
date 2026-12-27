@@ -59,7 +59,8 @@ def inspect_csv(data: CsvInput, *, output: Path) -> None:
 
 
 def write_build_report(staged: Path, data: CsvInput, cleaned: pd.DataFrame,
-                       references: list[tuple[CsvInput, pd.DataFrame]]) -> None:
+                       references: list[tuple[CsvInput, pd.DataFrame]], *,
+                       checked_counts: dict[str, int]) -> None:
     """Reuse the full build evidence after check_csvs has accepted the staged files."""
     try:
         summary = {
@@ -67,7 +68,20 @@ def write_build_report(staged: Path, data: CsvInput, cleaned: pd.DataFrame,
             "seed": defaults.SEED, "checks": "passed",
             "min_cdr3_distance": defaults.MIN_CDR3_DISTANCE,
             "min_epitope_distance": defaults.MIN_EPITOPE_DISTANCE,
-            **input_statistics(data, cleaned, references), **split_statistics(staged, references),
+            # check_csvs returns these counts only after every applicable
+            # check passes. Training is allowed to overlap the references.
+            "donor_checks": {
+                name: {
+                    "checked_pairs": checked_counts[name],
+                    "pmhc_balance": "passed",
+                    "known_positive_exclusion_across_hla": "passed",
+                    "cross_split_isolation_including_unused": "passed",
+                    "reference_isolation_including_unused": (
+                        "not_required" if name == "train" else "passed"),
+                } for name in defaults.SPLITS
+            },
+            **input_statistics(data, cleaned, references),
+            **split_statistics(staged, cleaned, references),
         }
         write_report(staged / "report", summary)
     except Exception as exc:

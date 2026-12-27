@@ -1,4 +1,4 @@
-"""Split sizes, positive epitope abundance and sequence comparisons (figures 5–8)."""
+"""Statistics from the checked CSVs and normalized input evidence."""
 import csv
 from collections import Counter
 from pathlib import Path
@@ -6,7 +6,9 @@ from pathlib import Path
 import pandas as pd
 
 from tcrkit import defaults
+from tcrkit.negatives import Pmhc
 from tcrkit.readers import CsvInput
+from tcrkit.reporting.donors import donor_statistics
 from tcrkit.reporting.sequences import sequence_statistics
 
 
@@ -31,14 +33,17 @@ def _abundance(counts: Counter[str]) -> dict:
     }
 
 
-def split_statistics(directory: Path, references: list[tuple[CsvInput, pd.DataFrame]]) -> dict:
+def split_statistics(directory: Path, user: pd.DataFrame,
+                     references: list[tuple[CsvInput, pd.DataFrame]]) -> dict:
     """Count both labels for output diversity and only positive triplets for abundance."""
     splits, abundance = {}, {}
+    positive_receptors, negatives = {}, {}
     exports = {"cdr3b": {}, "epitope": {}}
     for name in defaults.SPLITS:
         receptors, epitopes, alleles = set(), set(), set()
         counts = Counter()
-        negatives = 0
+        positive_receptors[name] = Counter()
+        negatives[name] = []
         with (directory / f"{name}.csv").open(encoding="utf-8", newline="") as stream:
             for row in csv.DictReader(stream, strict=True):
                 receptors.add(row["CDR3B"])
@@ -46,13 +51,15 @@ def split_statistics(directory: Path, references: list[tuple[CsvInput, pd.DataFr
                 alleles.add(row["HLA"])
                 if row["Label"] == "1":
                     counts[row["Epitope"]] += 1
+                    positive_receptors[name][row["CDR3B"]] += 1
                 else:
-                    negatives += 1
+                    negatives[name].append((row["CDR3B"], Pmhc(row["Epitope"], row["HLA"])))
         positives = counts.total()
+        n_negative = len(negatives[name])
         exports["cdr3b"][name] = receptors
         exports["epitope"][name] = epitopes
         splits[name] = {
-            "positives": positives, "presumed_negatives": negatives, "rows": positives + negatives,
+            "positives": positives, "presumed_negatives": n_negative, "rows": positives + n_negative,
             "distinct_cdr3b": len(receptors), "distinct_epitopes": len(epitopes),
             "distinct_hla": len(alleles), "target_share": defaults.TARGET_RATIOS[name],
         }
@@ -61,4 +68,6 @@ def split_statistics(directory: Path, references: list[tuple[CsvInput, pd.DataFr
     for split in splits.values():
         split["positive_share"] = split["positives"] / total if total else None
     return {"split_summary": {"total_positives": total, "splits": splits},
-            "epitope_abundance": abundance, **sequence_statistics(exports, references)}
+            "epitope_abundance": abundance, **sequence_statistics(exports, references),
+            **donor_statistics(positive_receptors, negatives, user,
+                               [table for _, table in references])}

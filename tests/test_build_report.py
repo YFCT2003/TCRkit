@@ -21,7 +21,8 @@ from tcrkit.reporting import report
 TARGETS = {"train": .8, "internal_test": .1, "external_test": .1}
 CSVS = {f"{name}.csv" for name in TARGETS}
 FIGURES = ["cdr3_length", "epitope_length", "hla_distribution", "cleaning_flow",
-           "split_summary", "epitope_abundance", "sequence_overlap", "nearest_distance"]
+           "split_summary", "epitope_abundance", "sequence_overlap", "nearest_distance",
+           "donor_distribution", "donor_reuse", "positive_negative_cdr3_length"]
 # SHA-256 of the original synthetic exports in split order, independent of local files.
 BASELINE = {
     "many": (
@@ -171,7 +172,8 @@ def test_reference_evidence_and_publish_order(tmp_path, monkeypatch):
     assert next(s for s in stats["cleaning"]["steps"] if s["step"] == "multi_target")["excluded"] == 1
 
 
-@pytest.mark.parametrize("failure", ["check", "summary.json", "epitope_abundance.svg", "report.html"])
+@pytest.mark.parametrize("failure", ["check", "summary.json", "epitope_abundance.svg",
+                                     "donor_reuse.svg", "report.html"])
 def test_atomic_failure(tmp_path, monkeypatch, capsys, failure):
     args = write_case(tmp_path / "inputs", "two")
     old = tmp_path / "existing"

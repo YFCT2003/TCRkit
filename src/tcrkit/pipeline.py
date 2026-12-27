@@ -75,7 +75,8 @@ def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("outp
             _write_csv(staged / f"{split}.csv", _paired_rows(rows, replacements, sequences))
         counts = check_csvs(staged, cleaned, references, plan.donors)
         if report:
-            write_build_report(staged, data, cleaned, list(zip(refs, references, strict=True)))
+            write_build_report(staged, data, cleaned, list(zip(refs, references, strict=True)),
+                               checked_counts=counts)
         staged.rename(output)
 
     print("Independent checks passed for supplied comparable data. "
