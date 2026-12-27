@@ -122,7 +122,7 @@ def test_donor_figures_and_page_by_split(tmp_path):
     cells = {}
     for name in ("donor_distribution", "donor_reuse", "positive_negative_cdr3_length"):
         svg = ElementTree.parse(out / f"report/figures/{name}.svg")
-        cells.update({g.get("id"): [t.text for t in g.findall(".//{*}text")]
+        cells.update({g.get("id").removeprefix(name + "-"): [t.text for t in g.findall(".//{*}text")]
                       for g in svg.findall(".//{*}g[@id]")})
     for split, label, pairs in [("train", "Train", 13), ("internal_test", "Internal", 1),
                                 ("external_test", "External", 1)]:

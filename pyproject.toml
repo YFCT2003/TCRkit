@@ -30,7 +30,7 @@ package-dir = {"" = "src", "tcrkit._resources" = "resources"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-"tcrkit.reporting" = ["templates/*.html"]
+"tcrkit.reporting" = ["templates/*.html", "templates/*.css", "templates/*.js"]
 "tcrkit._resources" = [
     "ipd_imgt_hla/3.66.0.source.json",
     "ipd_imgt_hla/3.66.0/Allelelist.txt",

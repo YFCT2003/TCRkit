@@ -7,10 +7,12 @@ This guide follows a build from the input columns to the checks on the final CSV
 - [Normalization and filtering](#normalization-and-filtering)
 - [Splitting and negative sampling](#splitting-and-negative-sampling)
 - [HLA sequence mapping](#hla-sequence-mapping) and [offline deployment](#offline-deployment)
+- [Offline reports](#offline-reports)
 - [Reading the results](#reading-the-results) and [common errors](#common-errors)
 
-TCRkit reads the original CSVs without modifying them. It writes to `output/` in
-the working directory by default. Use `--out runs/combined` to select a new directory.
+TCRkit reads the original CSVs without modifying them. By default, `build` writes
+to `output/` and `inspect` to `inspect/` in the working directory.
+Use `--out runs/combined` to select a new directory.
 TCRkit creates missing parents and rejects an existing destination.
 
 ## Input columns
@@ -273,6 +275,87 @@ an environment with the dependencies available. A complete installation works
 with read-only resources. An incomplete installation needs network and write
 access to restore missing files. See the [database terms](https://www.ebi.ac.uk/ipd/imgt/hla/licence/).
 
+For a disconnected machine, prepare a fresh wheel directory on a connected
+machine with the same Python version, OS and architecture. Include all report
+dependencies by running this from the checkout.
+
+```bash
+python -m pip wheel --wheel-dir wheelhouse ".[report]"
+```
+
+Transfer `wheelhouse/` and, for the examples, `examples/`. In a clean environment
+on the offline machine, run the following from their parent directory.
+
+```bash
+python -m pip install --no-index --find-links wheelhouse "tcrkit[report]"
+```
+
+## Offline reports
+
+For a local checkout, install with `python -m pip install -e ".[report]"`.
+The following PowerShell examples use separate new destinations.
+
+```powershell
+tcrkit inspect examples/user.csv `
+    --cdr3b cdr3b --epitope peptide --hla mhc --label label --species species `
+    --out runs/quality
+
+tcrkit build examples/user.csv `
+    --cdr3b cdr3b --epitope peptide --hla mhc --label label --species species `
+    --ref examples/reference_a.csv `
+    --cdr3b CDR3 --epitope Antigen --hla HLA --label Label `
+    --ref examples/reference_b.csv `
+    --cdr3b receptor --epitope epitope --hla allele --label binder `
+    --report --out runs/reported
+```
+
+| Command | Report directory in this example | Contents |
+| --- | --- | --- |
+| `inspect` | `runs/quality/` | Four input figures, no dataset CSVs |
+| `build --report` | `runs/reported/report/` | Thirteen figures alongside the three CSVs in the parent directory |
+
+Open `report.html` in a browser. It contains the figures, styles and controls
+and can be copied alone. Use the section links and expand tables for counts.
+**Split tables** filters per-split rows while keeping comparisons and figures
+intact. **Download SVG** saves the same file as in `figures/`. **Print report**
+includes all splits and expands the tables. With JavaScript disabled, use
+the standalone SVGs. The JSON file `summary.json` contains aggregate counts,
+denominators, thresholds, mappings and run settings. Percentages on the page
+are rounded to two decimal places. An empty denominator has no percentage.
+
+**Before sharing**, check the filenames and mapped headers. These are visible
+even though the report omits input directories, raw records and sequence strings.
+The exported CSVs contain the actual sequences.
+
+### Reading the figures
+
+- **1–4 · Input and eligibility.** Lengths count valid user rows before task
+  filters. Each row leaves the funnel at its first exclusion. All hits can
+  overlap. The final count uses distinct eligible positive triplets. Donor
+  eligibility is separate. With zero positives, follow the link to the step
+  that removed the last row. Inspection omits reference evidence and runs no
+  split, pairing or leakage checks. A build can find additional positive targets.
+- **5–6 · Splits and abundance.** Compare each split’s fraction of all positives
+  with its target. Top shares use positives within a split. The singleton
+  share uses distinct peptides within that split, pooling HLA alleles.
+- **7–8 · Overlap and distance.** Two heatmaps share one SVG. Exact intersections
+  and one-edit pairs count different things. Each distinct test sequence contributes
+  one nearest distance per target. Both labels count, as do all comparable
+  reference sequences. Unused donors remain covered by the isolation checks.
+- **9–11 · Presumed negatives.** Tiers count pairings, reuse counts distinct
+  used donors and length profiles count rows by label. Repeated donors carry
+  more weight in row counts. A tier cannot establish biological nonbinding.
+- **12–13 · UMAP.** Each map fits the full distinct union from both labels in
+  the three CSVs. Receptor 2-mer frequencies lose global order. Peptide features
+  retain all nine positions. A shared peptide has one point and is highlighted
+  in each applicable panel. Reference-only sequences and unused donors add no
+  points. Fewer than three distinct sequences produce an explanation for that
+  map. Only the independent checks assess isolation.
+
+Report generation follows the independent CSV checks. A failure during a build
+leaves the entire new destination unpublished. Run `inspect` separately for
+input diagnostics. The default build needs no report dependencies.
+
 ## Reading the results
 
 ### Terminal summary
@@ -319,6 +402,9 @@ Its `0` rows represent generated presumed negatives.
 | No external or internal candidates | Supply additional independent user receptors and new epitopes. Keep all relevant reference training files. |
 | Donor shortage or search limit | Supply more independent donors. A bounded search can miss a valid partition. |
 | Output already exists | Choose a new directory with `--out`. |
+| Cannot load matplotlib, jinja2 or umap | Install the report extra in the environment that runs `tcrkit`. The UMAP distribution is `umap-learn`. |
+| Slow first build with a report | UMAP initialization, full fits and exact distances can be expensive. Allow time and memory for the complete data, or omit `--report` for CSVs alone. |
+| Report controls missing | Open the copied HTML in a browser that allows local scripts. A file previewer may suppress them. |
 
 Exit code 0 means success. Code 2 means a constraint failed or the search exhausted its
 attempts. Code 3 indicates an internal, verification or publication error. Code 4

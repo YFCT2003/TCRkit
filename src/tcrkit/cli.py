@@ -12,6 +12,9 @@ from tcrkit.readers import CsvInput, InputError, print_message
 from tcrkit.split import Infeasible
 
 EXIT_INPUT_ERROR = 4
+REPORT_INSTALL = 'From the checkout, install report dependencies with python -m pip install ".[report]"'
+EXAMPLE_USER = ("examples/user.csv --cdr3b cdr3b --epitope peptide --hla mhc "
+                "--label label --species species")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -41,18 +44,31 @@ def main(argv: list[str] | None = None) -> int:
     parser = _Parser(prog="tcrkit", description="Prepare TCR-HLA-epitope datasets.")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
     build = sub.add_parser(
-        "build", help="build three checked CSV files", allow_abbrev=False,
+        "build", help="build three checked CSV files, optionally with --report", allow_abbrev=False,
         usage=("%(prog)s USER.csv --cdr3b COL --epitope COL --hla COL --label COL "
                "[--chain COL] [--species COL] --ref TRAIN.csv --cdr3b COL --epitope COL "
                "[--hla COL] [--label COL] [--chain COL] [--species COL] [--ref ...] "
                "[--out DIR] [--report]"),
         description="Column options apply to the preceding file. Start each reference with --ref.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(f"{REPORT_INSTALL}\n"
+                "With --report, find report.html, summary.json and figures/ under DIR/report/.\n"
+                "Full UMAP fits can take time. Omit --report for CSVs alone.\n\n"
+                f"tcrkit build {EXAMPLE_USER} --ref examples/reference_a.csv "
+                "--cdr3b CDR3 --epitope Antigen --hla HLA --label Label "
+                "--ref examples/reference_b.csv --cdr3b receptor --epitope epitope "
+                "--hla allele --label binder --report"),
     )
     inspect = sub.add_parser(
         "inspect", help="write an offline input quality report", allow_abbrev=False,
         usage=("%(prog)s USER.csv --cdr3b COL --epitope COL --hla COL --label COL "
                "[--chain COL] [--species COL] [--out DIR]"),
         description="Inspect user data alone. No references, splitting or leakage checks.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(f"{REPORT_INSTALL}\n"
+                "Find report.html, summary.json and figures/ directly under DIR.\n"
+                "Review exclusions even if no positives qualify. References can change eligibility.\n\n"
+                f"tcrkit inspect {EXAMPLE_USER}"),
     )
     inspect.set_defaults(ref=None)
     build.add_argument("--ref", type=_source, action="append", required=True,

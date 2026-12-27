@@ -8,6 +8,7 @@ dist/
 
 # Local results and input files
 /output/
+/inspect/
 /.tcrkit-*/
 runs/
 .hypothesis/

@@ -46,6 +46,9 @@ In an activated environment with Python 3.11 or later, run the following from th
 python -m pip install -e .
 ```
 
+For input inspection and build reports, use `python -m pip install -e ".[report]"`
+instead. The Conda development environment already includes these dependencies.
+
 **Offline HLA mapping.** The repository includes all seven required IPD-IMGT/HLA
 files (53.5 MB). Once dependencies are installed, the first build can run offline.
 See [offline deployment](USER_GUIDE.md#offline-deployment) for wheel packaging.
@@ -68,6 +71,37 @@ tcrkit build examples/user.csv \
 The example produces 16 training pairs, 2 internal test pairs and 2 external test pairs.
 Expect warnings about the small test sets. For another run, add `--out runs/demo2` to choose
 a new directory. TCRkit refuses to overwrite existing output.
+
+## Offline reports
+
+To find out which records qualify before choosing references, run the following
+from the checkout with the report dependencies installed.
+
+```bash
+tcrkit inspect examples/user.csv \
+    --cdr3b cdr3b --epitope peptide --hla mhc --label label --species species
+```
+
+Open `inspect/report.html` even if no positives qualify. This command uses only
+your input and runs no leakage checks. Reference evidence can change eligibility.
+
+To see how the checked CSVs compare, add `--report` to a build.
+
+```bash
+tcrkit build examples/user.csv \
+    --cdr3b cdr3b --epitope peptide --hla mhc --label label --species species \
+    --ref examples/reference_a.csv \
+    --cdr3b CDR3 --epitope Antigen --hla HLA --label Label \
+    --ref examples/reference_b.csv \
+    --cdr3b receptor --epitope epitope --hla allele --label binder \
+    --out runs/reported --report
+```
+
+Open `runs/reported/report/report.html`. Either HTML file works on its own.
+Its directory also contains `summary.json` and individual SVGs under `figures/`.
+Full UMAP fits and exact distances can take time. Use the default build for CSVs
+alone. See [reading reports](USER_GUIDE.md#offline-reports) for interpretation,
+privacy and troubleshooting.
 
 ## Input
 
@@ -152,6 +186,7 @@ TCRkit/
 │   ├── split.py           # Receptor grouping and dataset splitting
 │   ├── negatives.py       # Donor selection and negative sampling
 │   ├── checks.py          # Independent checks before publication
+│   ├── reporting/         # Optional statistics, SVG figures and offline page
 │   └── defaults.py        # Task settings and thresholds
 ├── tests/                 # Automated tests
 ├── environment.yml        # Conda environment

@@ -5,43 +5,7 @@
 {% set build = s.mode == "build" %}
 {% set title = "Dataset build" if build else "Input quality" %}
 <title>{{ title }} · {{ s.files[0].filename }} · TCRkit</title>
-<style>
-* { box-sizing:border-box }
-body { margin:auto; background:#f4f7f8; color:#19354a; font:16px/1.55 system-ui,sans-serif }
-main { max-width:1000px; margin:auto; padding:0 24px 3rem }
-header, nav, .metrics { display:flex; align-items:center; gap:1.2rem; flex-wrap:wrap }
-header { justify-content:space-between; padding:1.2rem 0; border-bottom:1px solid #cedbe1 }
-header strong { font-size:1.25rem; letter-spacing:-.04em }
-a, summary { color:#076b64; font-weight:600; text-underline-offset:4px }
-nav { font-size:.9rem }
-h1, h2 { letter-spacing:-.035em; line-height:1.2; margin:.4rem 0 1rem }
-h1 { font-size:clamp(2rem,5vw,3rem) }
-h2 { font-size:1.65rem }
-h2 span, small { color:#08786f; font-size:.8rem; font-weight:700; letter-spacing:.09em }
-h2 span { margin-right:1rem }
-section, .metrics { background:white; border:1px solid #dbe5e9; border-radius:12px; padding:2rem; margin:1.25rem 0 }
-.metrics { background:#19354a; color:#dbecf1; padding:1.4rem 2rem }
-.metrics div { flex:1; min-width:130px; font-size:.87rem }
-.metrics b { display:block; color:white; font-size:1.9rem; font-variant-numeric:tabular-nums }
-.note { padding:.2rem 1rem; border-left:4px solid #d69236; background:#fffaef }
-p { margin:.65rem 0; overflow-wrap:anywhere }
-img { display:block; width:100%; min-width:540px }
-.scroll, details { overflow-x:auto }
-.scroll { margin:1.2rem 0; border-block:1px solid #e6edf1 }
-details { margin:.6rem 0 }
-summary { cursor:pointer; padding:.4rem 0 }
-table { width:100%; border-collapse:collapse; font-size:.92rem; margin:.65rem 0 }
-td, th { text-align:right; padding:.5rem .7rem; border-bottom:1px solid #e6edf1; font-variant-numeric:tabular-nums }
-th, tr:nth-child(even) { background:#f4f7f8 }
-td:first-child, th:first-child { text-align:left }
-tr:target td { background:#fff1cf }
-tr:target { scroll-margin-top:6rem }
-td:first-child { overflow-wrap:anywhere }
-code { overflow-wrap:anywhere }
-footer { color:#526b80; font-size:.9rem }
-@media(max-width:660px) { main, section, .metrics { padding:1rem } header { padding-top:0 } }
-@media print { body { background:white } .scroll, tr { break-inside:avoid } .metrics, .metrics b { color:#19354a } }
-</style>
+<style>{% include "report.css" %}</style>
 {% set user = s.files[0] %}
 {% set flow = s.cleaning %}
 {% set c = s.cdr3_length %}
@@ -51,7 +15,10 @@ footer { color:#526b80; font-size:.9rem }
   {% if build %}{{ "Reference " ~ index if index else "User" }} · {% endif %}{{ file.filename }}
 {%- endmacro %}
 {% macro chart(name, description) %}
-<div class="scroll"><img alt="{{ description }}" src="data:image/svg+xml;base64,{{ images[name] }}"></div>
+<figure>
+  <div class="scroll"><img alt="{{ description }}" src="data:image/svg+xml;base64,{{ images[name] }}"></div>
+  <a hidden download="{{ name }}.svg" aria-label="Download SVG · {{ description }}">Download SVG ↓</a>
+</figure>
 {% endmacro %}
 {% macro distribution(label, counts, total, unit) %}
 <details>
@@ -68,15 +35,27 @@ footer { color:#526b80; font-size:.9rem }
 </details>
 {% endmacro %}
 <main>
-<header>
+<header id="top">
   <strong>TCRkit</strong>
   <nav><a href="#cdr3">CDR3β</a><a href="#epitope">Epitope</a><a href="#hla">HLA</a><a href="#flow">Eligibility</a>
     {% if build %}<a href="#splits">Splits</a><a href="#abundance">Abundance</a>
     <a href="#overlap">Overlap</a><a href="#distance">Distance</a>
     <a href="#donors">Donors</a><a href="#reuse">Reuse</a><a href="#lengths">Labels</a>
-    <a href="#cdr3_umap">UMAP</a>{% endif %}
+    <a href="#cdr3_umap">CDR3β UMAP</a><a href="#epitope_umap">Epitope UMAP</a>{% endif %}
   </nav>
 </header>
+<div class="tools" hidden>
+  <a href="#top">↑ Contents</a>
+  {% if build %}
+  <label>Split tables
+    <select id="split">
+      <option value="">All splits</option>
+      {% for key, label in split_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
+  <button id="print" type="button">Print report</button>
+</div>
 <p><small>{{ "CHECKED CSV EXPORT" if build else "INPUT INSPECTION" }}</small></p>
 <h1>{{ title }} report</h1>
 <p>{{ user.filename }} · Target criteria · Human TCRs · HLA-A, B or C · {{ e.task_length }}-mer epitopes · CDR3β {{ c.task_range | join("–") }} aa</p>
@@ -97,6 +76,8 @@ Review the column mapping and exclusion counts below.</p></div>
 <p><b>Independent checks passed</b> for comparable records in the supplied files.
 Reference files supplied · {{ s.files | length - 1 }}. Seed · {{ s.seed }}.
 The input distributions and eligibility counts describe the user table unless a file is named.</p>
+<p class="hint">Choose a split to narrow the per-split tables. Figures, comparisons between sources
+and printed reports always show all splits.</p>
 {% else %}
 <p>No reference evidence was included. Additional positive targets in reference files can change multi-target exclusions and eligibility for both roles.</p>
 <p>Leakage checks were not run. No splits or presumed negatives were generated.</p>
@@ -184,7 +165,7 @@ The input distributions and eligibility counts describe the user table unless a 
   <div class="scroll"><table>
     <tr><th>Split</th><th>Positives / all positives</th><th>Target</th><th>Presumed negatives</th><th>Total rows</th></tr>
     {% for name, group in summary.splits.items() %}
-    <tr><td>{{ split_labels[name] }}</td><td>{{ ratio(group.positives, summary.total_positives) }}</td>
+    <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ ratio(group.positives, summary.total_positives) }}</td>
       <td>{{ "{:.2%}".format(group.target_share) }}</td><td>{{ "{:,}".format(group.presumed_negatives) }}</td>
       <td>{{ "{:,}".format(group.rows) }}</td></tr>
     {% endfor %}
@@ -198,7 +179,7 @@ The input distributions and eligibility counts describe the user table unless a 
     <table>
       <tr><th>Split</th><th>CDR3β</th><th>Epitope</th><th>Two-field HLA</th></tr>
       {% for name, group in summary.splits.items() %}
-      <tr><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(group.distinct_cdr3b) }}</td>
+      <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(group.distinct_cdr3b) }}</td>
         <td>{{ "{:,}".format(group.distinct_epitopes) }}</td><td>{{ "{:,}".format(group.distinct_hla) }}</td></tr>
       {% endfor %}
     </table>
@@ -215,7 +196,7 @@ The input distributions and eligibility counts describe the user table unless a 
   <div class="scroll"><table>
     <tr><th>Split</th><th>Top 1 / positives</th><th>Top 10 / positives</th><th>Singletons / epitopes</th></tr>
     {% for name, group in s.epitope_abundance.items() %}
-    <tr><td>{{ split_labels[name] }}</td>
+    <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td>
       {% for metric in [group.top_1, group.top_10, group.singletons] %}
       <td>{{ ratio(metric.count, metric.denominator) }}</td>
       {% endfor %}
@@ -229,7 +210,7 @@ The input distributions and eligibility counts describe the user table unless a 
   <p>In external testing, <b>{{ ratio(rare.count, rare.denominator) }}</b> of distinct epitopes
   have just one positive example each, limiting the evidence for per-epitope evaluation.</p>
   {% for name, group in s.epitope_abundance.items() %}
-  <details><summary>{{ split_labels[name] }} · {{ "{:,}".format(group.distinct_epitopes) }} distinct epitopes</summary>
+  <details data-split="{{ name }}"><summary>{{ split_labels[name] }} · {{ "{:,}".format(group.distinct_epitopes) }} distinct epitopes</summary>
     <table>
       <tr><th>Positives per epitope</th><th>Distinct epitopes / split epitopes</th></tr>
       {% for n, count in group.distribution.items() %}
@@ -273,7 +254,7 @@ The input distributions and eligibility counts describe the user table unless a 
     {% for field, label in fields %}
     <table>
       <caption>{{ label }}</caption>
-      <tr><th>Left</th><th>Right</th><th>Shared sequences</th><th>One-edit pairs</th></tr>
+      <thead><tr><th>Left</th><th>Right</th><th>Shared sequences</th><th>One-edit pairs</th></tr></thead>
       {% for pair in overlap[field].one_edit_pairs %}
       <tr><td>{{ source(pair.left) }}</td><td>{{ source(pair.right) }}</td>
         <td>{{ "{:,}".format(overlap[field].intersection[pair.left][pair.right]) }}</td>
@@ -297,7 +278,7 @@ The input distributions and eligibility counts describe the user table unless a 
   {% for field, label in fields %}
   <details><summary>{{ label }} · nearest distances by direction</summary>
     <table>
-      <tr><th>Query</th><th>Target</th><th>Edits</th><th>Queries / available queries</th></tr>
+      <thead><tr><th>{{ label }} query</th><th>Target</th><th>Edits</th><th>Queries / available queries</th></tr></thead>
       {% for query, targets in s.nearest_distance[field].items() %}
       {% for target, hist in targets.items() %}
       {% for d, count in hist.counts.items() %}
@@ -317,7 +298,7 @@ The input distributions and eligibility counts describe the user table unless a 
     {% for name, group in groups.items() %}
     {% set hist = group.distribution if prefix == "uses" else group %}
     {% for k, count in hist.counts.items() %}
-    <tr><td>{{ split_labels[name] }}</td><td>{{ k }}</td>
+    <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ k }}</td>
       <td id="{{ prefix }}-{{ name }}-{{ k }}">{{ ratio(count, hist.denominator) }}</td></tr>
     {% endfor %}
     {% endfor %}
@@ -330,6 +311,8 @@ The input distributions and eligibility counts describe the user table unless a 
   presumed negative generated by pairing a donor from the same split with the positive’s epitope
   and two-field HLA. Each pairing counts once, so a donor can contribute to different tiers.</p>
   {{ chart("donor_distribution", "Donor tiers as shares of presumed negative rows per split") }}
+  {% set tiers = s.donor_distribution.train %}
+  <p>Tier 4 accounts for <b>{{ ratio(tiers.counts["4"], tiers.denominator) }}</b> of training negatives.</p>
   <p>Tier 1 has only class II evidence. Tier 2 has only class I evidence, with every two-field
   allele verified and different from the target HLA. Tier 4 covers all other cases.
   The ranking uses all positive evidence for each receptor from the user and references,
@@ -340,7 +323,7 @@ The input distributions and eligibility counts describe the user table unless a 
     <tr><th>Split</th><th>Pairs</th><th>1:1 per pMHC</th><th>Known positives excluded</th>
       <th>Donors isolated across splits</th><th>Donors isolated from references</th></tr>
     {% for name, checks in s.donor_checks.items() %}
-    <tr><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(checks.checked_pairs) }}</td>
+    <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(checks.checked_pairs) }}</td>
       {%- for key in ["pmhc_balance", "known_positive_exclusion_across_hla", "cross_split_isolation_including_unused", "reference_isolation_including_unused"] -%}
       <td>{{ checks[key] | replace("_", " ") | capitalize }}</td>
       {%- endfor -%}
@@ -362,7 +345,7 @@ The input distributions and eligibility counts describe the user table unless a 
   <div class="scroll"><table>
     <tr><th>Split</th><th>Distinct donors used</th><th>Maximum uses</th><th>Also positive / donors used</th></tr>
     {% for name, group in s.donor_reuse.items() %}
-    <tr><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(group.distinct_donors) }}</td>
+    <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(group.distinct_donors) }}</td>
       <td>{{ "{:,}".format(group.max_uses) if group.max_uses else "No available data" }}</td>
       <td>{{ ratio(group.positive_overlap.count, group.distinct_donors) }}</td></tr>
     {% endfor %}
@@ -377,6 +360,9 @@ The input distributions and eligibility counts describe the user table unless a 
   <p>Each row in the checked CSVs contributes once. Percentages use the row count for the
   same split and label. Repeated donors therefore carry more weight than donors used once.</p>
   {{ chart("positive_negative_cdr3_length", "CDR3β length counts and percentages within each split and label") }}
+  {% set lengths = s.positive_negative_cdr3_length.train %}
+  <p>Training rows cover {{ lengths.positive.counts | length }} distinct positive lengths and
+  {{ lengths.presumed_negative.counts | length }} distinct presumed negative lengths.</p>
   <p>Length differences can reveal differences in sample composition. They cannot show whether
   a model used length to predict the label.</p>
   <details><summary>Observed lengths by split and label</summary>
@@ -385,7 +371,7 @@ The input distributions and eligibility counts describe the user table unless a 
       {% for name, group in s.positive_negative_cdr3_length.items() %}
       {% for key, hist in group.items() %}
       {% for k, count in hist.counts.items() %}
-      <tr><td>{{ split_labels[name] }}</td><td>{{ key | replace("_", " ") | capitalize }}</td>
+      <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ key | replace("_", " ") | capitalize }}</td>
         <td>{{ k }}</td><td id="{{ key }}-{{ name }}-{{ k }}">{{ ratio(count, hist.denominator) }}</td></tr>
       {% endfor %}
       {% endfor %}
@@ -429,7 +415,7 @@ The input distributions and eligibility counts describe the user table unless a 
       <tr><td>Fitted</td><td>{{ ratio(u.fitted, u.union_size) }}</td></tr>
       <tr><td>Overview points</td><td>{{ ratio(u.overview_points, u.union_size) }}</td></tr>
       {% for split, size in u.split_sizes.items() %}
-      <tr><td>{{ split_labels[split] }}</td><td>{{ ratio(size, u.union_size) }}</td></tr>
+      <tr data-split="{{ split }}"><td>{{ split_labels[split] }}</td><td>{{ ratio(size, u.union_size) }}</td></tr>
       {% endfor %}
     </table>
   </details>
@@ -440,4 +426,5 @@ The input distributions and eligibility counts describe the user table unless a 
 {% endif %}
 <footer>TCRkit {{ s.version }} · IPD-IMGT/HLA {{ s.hla_release }} · {{ "Checked CSV export" if build else "User input only" }}</footer>
 </main>
+<script type="module">{% include "report.js" %}</script>
 </html>

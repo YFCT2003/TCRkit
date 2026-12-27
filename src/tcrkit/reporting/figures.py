@@ -1,4 +1,5 @@
 """Headless SVG views of input quality and checked CSV statistics."""
+import re
 from collections.abc import Iterator
 from io import BytesIO
 from math import log1p
@@ -486,4 +487,18 @@ def draw_figures(summary: dict, projections: dict[str, Projection] | None) -> It
         for name, fig in _views(summary, projections):
             stream = BytesIO()
             fig.savefig(stream, format="svg", metadata={"Date": None})
-            yield name, stream.getvalue()
+            yield name, _scope_svg(name, stream.getvalue())
+
+
+def _scope_svg(name: str, svg: bytes) -> bytes:
+    """Keep Matplotlib IDs unique when figures are combined in one document."""
+    prefix = name.encode("ascii") + b"-"
+    # Only rewrite markup. A reference filename in a text node can itself
+    # contain strings like 'url(#...)'. Avoid a second DOM for full-size UMAPs.
+    def scope(match):
+        tag = match[0]
+        return (tag.replace(b' id="', b' id="' + prefix)
+                   .replace(b'href="#', b'href="#' + prefix)
+                   .replace(b'url(#', b'url(#' + prefix))
+
+    return re.sub(rb"<[^>]+>", scope, svg)

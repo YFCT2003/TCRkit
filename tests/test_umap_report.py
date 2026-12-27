@@ -100,7 +100,7 @@ def check_views(fig, groups, ordered, xy, svg):
         for artist, members in zip(ax.collections, layers.values(), strict=True):
             idx = [i for i, s in enumerate(ordered) if s in members]
             np.testing.assert_array_equal(artist.get_offsets(), xy[idx])
-            node = root.find(f".//{{*}}g[@id='{artist.get_gid()}']")
+            node = root.find(f".//{{*}}g[@id='{svg.stem}-{artist.get_gid()}']")
             assert len(node.findall(".//{*}use")) == len(idx)
     first = axes[0].collections[0]
     assert 0 < first.get_alpha() < 1

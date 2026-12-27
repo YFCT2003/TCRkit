@@ -1,0 +1,76 @@
+* { box-sizing:border-box }
+body { margin:auto; background:#f4f7f8; color:#19354a; font:16px/1.55 system-ui,sans-serif }
+main { max-width:1000px; margin:auto; padding:0 24px 3rem }
+header, nav, .metrics { display:flex; align-items:center; gap:1.2rem; flex-wrap:wrap }
+header { justify-content:space-between; padding:1.2rem 0; border-bottom:1px solid #cedbe1 }
+header strong { font-size:1.25rem; letter-spacing:-.04em }
+a, summary { color:#076b64; font-weight:600; text-underline-offset:4px }
+nav { font-size:.9rem; gap:.65rem 1rem }
+h1, h2 { letter-spacing:-.035em; line-height:1.2; margin:.4rem 0 1rem }
+h1 { font-size:clamp(2rem,5vw,3rem) }
+h2 { font-size:1.65rem }
+h2 span, small { color:#08786f; font-size:.8rem; font-weight:700; letter-spacing:.09em }
+h2 span { margin-right:1rem }
+section, .metrics { background:white; border:1px solid #dbe5e9; border-radius:12px; padding:2rem; margin:1.25rem 0 }
+.metrics { background:#19354a; color:#dbecf1; padding:1.4rem 2rem }
+.metrics div { flex:1; min-width:130px; font-size:.87rem }
+.metrics b { display:block; color:white; font-size:1.9rem; font-variant-numeric:tabular-nums }
+.note { padding:.2rem 1rem; border-left:4px solid #d69236; background:#fffaef }
+p { margin:.65rem 0; overflow-wrap:anywhere }
+img { display:block; width:100%; min-width:540px }
+.scroll, details { overflow-x:auto }
+.scroll { margin:1.2rem 0; border-block:1px solid #e6edf1 }
+details { margin:.6rem 0 }
+summary { cursor:pointer; padding:.4rem 0 }
+table { width:100%; border-collapse:collapse; font-size:.92rem; margin:.65rem 0 }
+td, th { text-align:right; padding:.5rem .7rem; border-bottom:1px solid #e6edf1; font-variant-numeric:tabular-nums }
+th, tr:nth-child(even) { background:#f4f7f8 }
+td:first-child, th:first-child { text-align:left }
+tr:target td { background:#fff1cf }
+tr:target { scroll-margin-top:6rem }
+td:first-child { overflow-wrap:anywhere }
+code { overflow-wrap:anywhere }
+footer { color:#526b80; font-size:.9rem }
+figure { margin:1rem 0; text-align:right; font-size:.87rem }
+figure .scroll { margin:0 0 .4rem }
+.tools:not([hidden]) {
+  display:flex; align-items:center; gap:1rem; position:sticky; top:0; z-index:1;
+  padding:.7rem 0; background:#f4f7f8; border-bottom:1px solid #cedbe1; font-size:.9rem
+}
+.tools a { margin-right:auto }
+button, select {
+  font:inherit; font-weight:600; padding:.42rem .6rem; cursor:pointer;
+  border:1px solid #08786f; border-radius:6px; background:white; color:#076b64
+}
+button { background:#076b64; color:white }
+button:hover { background:#19354a }
+.hint { color:#526b80; font-size:.9rem }
+section { scroll-margin-top:4.5rem }
+@media(max-width:660px) {
+  main, section, .metrics { padding:1rem }
+  header { padding-top:0 }
+  nav { gap:.6rem 1rem }
+  .tools:not([hidden]) { gap:.4rem; flex-wrap:wrap; font-size:.8rem }
+  .tools select, .tools button { padding:.42rem .25rem }
+  section { scroll-margin-top:7rem }
+}
+@media print {
+  @page { margin:12mm }
+  body { background:white; font-size:10pt; line-height:1.35 }
+  main, section, .metrics { padding:0; border:0 }
+  nav, .tools:not([hidden]), [download], .hint { display:none }
+  section { break-before:page; margin:0 }
+  figure, tr, .metrics, .note { break-inside:avoid }
+  h2, h3, summary, caption { break-after:avoid }
+  h2 { margin:0 0 6pt; font-size:16pt }
+  h3, figure, figure .scroll, p, table, .scroll, details { margin:4pt 0 }
+  summary { padding:2pt 0 }
+  .metrics, .metrics b { color:#19354a; background:white }
+  .scroll, details { overflow:visible }
+  img { min-width:0; max-height:128mm; object-fit:contain }
+  table { font-size:9pt }
+  td, th { padding:2pt 3pt; overflow-wrap:normal }
+  td:first-child { overflow-wrap:normal }
+  #overlap td, #distance td, #cdr3 td:first-child { overflow-wrap:anywhere }
+  thead { break-after:avoid }
+}

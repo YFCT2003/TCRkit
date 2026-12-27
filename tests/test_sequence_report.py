@@ -55,7 +55,7 @@ def test_both_orientations_within_one_source_pair():
 
 def svg_text(out, name):
     root = ElementTree.parse(out / f"report/figures/{name}.svg")
-    return {g.get("id"): [t.text for t in g.findall(".//{*}text")]
+    return {g.get("id").removeprefix(name + "-"): [t.text for t in g.findall(".//{*}text")]
             for g in root.findall(".//{*}g[@id]")}
 
 
