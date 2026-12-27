@@ -1,0 +1,229 @@
+"""Match rendered labels, bar paths and scatter positions to source-derived values."""
+import re
+from xml.etree import ElementTree
+
+import numpy as np
+
+from .display import SECTIONS, metric, num, ratio
+from .exports import LABELS, FIELDS
+from .inputs import AA, STEPS
+
+
+def match_labels(actual, expected):
+    assert len(actual) == len(expected), f"expected {len(expected)} labels, got {len(actual)}"
+    for index, (got, want) in enumerate(zip(actual, expected)):
+        assert got == want, f"label {index}: expected {want!r}, got {got!r}"
+
+
+def pixels(ax, xy):
+    # Matplotlib uses display pixels from the bottom left. SVG uses points from the top left.
+    data = ax.transData.transform(xy)
+    data[:, 1] = ax.figure.bbox.height - data[:, 1]
+    return data * (72 / ax.figure.dpi)
+
+
+def bars(root, ax, expected, horizontal=False):
+    patches = [bar for group in ax.containers for bar in group.patches]
+    values = [bar.get_width() if horizontal else bar.get_height() for bar in patches]
+    np.testing.assert_allclose(values, expected)
+    paths = [node for node in root.findall(".//{*}path")
+             if node.get("clip-path") and re.match("fill: #(?:08786f|6585af|e6edf1)", node.get("style", ""))]
+    for path, patch in zip(paths, patches, strict=True):
+        xy = patch.get_bbox().get_points()
+        points = np.array(re.findall(r"[ML] ([\d.-]+) ([\d.-]+)", path.get("d")), float)
+        np.testing.assert_allclose(points[[0, 2]], pixels(ax, xy), atol=1e-5, rtol=0)
+
+
+def input_chart(name, fig, root, labels, s):
+    n = s["files"][0]["rows"]
+    if name.endswith("length"):
+        data = s[name]
+        match_labels(labels[-1:], [ratio(data["in_range"], data["valid_rows"])])
+        if not data["valid_rows"]:
+            assert not fig.axes
+            return
+        ax, = fig.axes
+        series = [data[k] for k in (("before", "after") if name == "cdr3_length" else ("counts",))]
+        lengths = sorted(set().union(*series), key=int)
+        values = [counts.get(k, 0) for counts in series for k in lengths]
+        bars(root, ax, values)
+        ticks = [k for i, k in enumerate(lengths)
+                 if i % ((len(lengths)+15)//16) == 0 or int(k) in data.get("task_range", [9])]
+        match_labels(labels[:len(ticks)], ticks)
+        end = labels.index("Before") if name == "cdr3_length" else len(labels)-3
+        if len(values) <= 10:
+            printed = [num(k) for k in values if k]
+            match_labels(labels[end-len(printed):end], printed)
+        return
+    if name == "hla_distribution":
+        h = s["hla"]
+        total = h["valid_rows"]
+        rows = [(a["allele"], a["count"]) for a in h["top_15"]]
+        if h["other"]:
+            rows.append(("Other alleles", h["other"]))
+        match_labels([labels[-1 if total else -2]], [ratio(total, n)])
+        if not total:
+            assert labels[-1] == "No available data"
+            return
+    else:
+        total = n
+        rows = [("User input", n)] + [(STEPS[k["step"]], k["remaining"]) for k in s["cleaning"]["steps"]]
+        match_labels(labels[-1:], [ratio(s["cleaning"]["positive_triplets"], n)])
+    match_labels(labels[:-3], [v for label, count in rows for v in (label, ratio(count, total))])
+    bars(root, fig.axes[0], [total] * len(rows) + [k for _, k in rows], True)
+
+
+def check_charts(directory, s, result, groups):
+    names = list(SECTIONS.values())[:13 if groups else 4]
+    assert list(result.figures) == names
+    for name in names:
+        root = ElementTree.parse(directory / (name + ".svg"))
+        labels = [node.text for node in root.findall(".//{*}text")]
+        fig = result.figures[name]
+        try:
+            if name in names[:4]:
+                input_chart(name, fig, root, labels, s)
+            else:
+                build_chart(name, fig, root, labels, s, result, groups)
+        except (AssertionError, ValueError, KeyError) as exc:
+            raise AssertionError(f"{name}.svg: {exc}") from exc
+
+
+def points(ax, artist, node, xy):
+    np.testing.assert_array_equal(artist.get_offsets(), xy)
+    uses = node.findall(".//{*}use")
+    assert len(uses) == len(xy)
+    coords = np.array([(p.get("x"), p.get("y")) for p in uses], dtype=float)
+    np.testing.assert_allclose(coords, pixels(ax, xy), atol=1e-5, rtol=0)
+
+
+def check_fit(field, info, fig, root, labels, result, groups):
+    if info["reason"]:
+        assert field not in result.encoded and labels[-1] == info["reason"] and not fig.axes
+        return
+    ordered = sorted(set.union(*groups.values()))
+    assert result.encoded[field] == ordered, f"{field} fit members"
+    model, matrix, xy = result.fits[FIELDS.index(field)]
+    for key, value in info["parameters"].items():
+        assert getattr(model, key) == value, (field, key)
+    n = len(ordered)
+    assert matrix.shape == (n, info["dimensions"]) and xy.shape == (n, 2) and np.isfinite(xy).all()
+    assert f"{n:,} distinct sequences" in labels
+    # Reconstruct each feature row independently, keeping memory bounded for full exports.
+    for start in range(0, n, 1024):
+        block = matrix[start:start+1024]
+        expected = np.zeros_like(block)
+        for i, seq in enumerate(ordered[start:start+1024]):
+            codes = np.array(list(map(AA.index, seq)))
+            if field == "epitope":
+                expected[i, np.arange(9)*20 + codes] = 1
+            else:
+                expected[i] = np.bincount(codes[:-1]*20 + codes[1:], minlength=400) / (len(seq)-1)
+        np.testing.assert_array_equal(block, expected, err_msg=f"{field} fit starting at {start}")
+    shared = {seq for seq in ordered if sum(seq in g for g in groups.values()) > 1}
+    overview = {s: g - shared for s, g in groups.items()}
+    panels = {"overview": dict(overview, shared=shared)}
+    for key, group in groups.items():
+        panels[key] = {"background": set(ordered) - group, key: group}
+    assert len({(ax.get_xlim(), ax.get_ylim()) for ax in fig.axes}) == 1
+    for ax, (view, layers) in zip(fig.axes, panels.items(), strict=True):
+        title = (f"Overview  ·  {n:,} points" if view == "overview"
+                 else f"{LABELS[view]}  ·  {ratio(len(groups[view]), n)}")
+        assert title in labels
+        layers = {k: g for k, g in layers.items() if g}
+        assert [artist.get_label() for artist in ax.collections] == list(layers), f"{field} {view} layers"
+        for artist, (key, members) in zip(ax.collections, layers.items(), strict=True):
+            idx = [i for i, seq in enumerate(ordered) if seq in members]
+            node = root.find(f".//{{*}}g[@id='{field.removesuffix('b')}_umap-{field}-{view}-{key}']")
+            assert node is not None, (field, view, key)
+            points(ax, artist, node, xy[idx])
+
+
+def heatmap(name, s):
+    labels = []
+
+    def cells(hist, keys, fractions=False):
+        total = hist["denominator"]
+        for k in keys:
+            count = hist["counts"].get(str(k), 0)
+            if fractions:
+                labels.append(ratio(count, total))
+            else:
+                labels.extend([num(count), f"{count / total:.2%}"])
+
+    if name in ("nearest_distance", "sequence_overlap"):
+        refs = s["sequence_overlap"]["references"]
+        sources = LABELS.copy()
+        sources.update({k: f"Ref {i}" for i, k in enumerate(refs, 1)})
+        for f, title in zip(FIELDS, ("CDR3β", "Epitope")):
+            if name == "sequence_overlap":
+                matrix = s[name][f]["intersection"]
+                labels.extend(list(sources.values()) * 2)
+                labels.extend(num(matrix[a][b]) for a in sources for b in sources)
+                labels.append(title)
+            else:
+                histograms = s[name][f]
+                keys = sorted({k for group in histograms.values() for h in group.values() for k in h["counts"]}, key=int)
+                labels.extend(keys)
+                for q, targets in histograms.items():
+                    for t, hist in targets.items():
+                        labels.extend([f"{sources[q]} → {sources[t]}", num(hist["denominator"])])
+                        cells(hist, keys)
+    elif name == "positive_negative_cdr3_length":
+        keys = range(10, 21)
+        labels.extend(map(str, keys))
+        for key, group in s[name].items():
+            for label, hist in group.items():
+                labels.extend(["Positive", LABELS[key]] if label == "positive" else ["Presumed neg."])
+                labels.append(num(hist["denominator"]))
+                cells(hist, keys)
+    else:
+        reuse = name == "donor_reuse"
+        groups = [g["distribution"] if reuse else g for g in s[name].values()]
+        keys = sorted({int(k) for g in groups for k in g["counts"]})
+        for k in keys:
+            labels.append((f"{k:,} use" + ("s" if k != 1 else "")) if reuse else f"Tier {k}")
+        for hist in groups:
+            cells(hist, keys, True)
+    return labels
+
+
+def build_chart(name, fig, root, labels, s, result, groups):
+    if name.endswith("_umap"):
+        f = "cdr3b" if name == "cdr3_umap" else "epitope"
+        assert len(result.fits) == len(result.encoded) == sum(bool(v["fitted"]) for v in s["umap"].values())
+        check_fit(f, s["umap"][f], fig, root, labels, result, groups[f])
+    elif name == "split_summary":
+        totals, shares, values = [], [], []
+        for key, g in s[name]["splits"].items():
+            totals.extend([LABELS[key], *(num(g[k]) for k in ("positives", "presumed_negatives", "rows",
+                                                               "distinct_cdr3b", "distinct_epitopes", "distinct_hla"))])
+            shares.extend([LABELS[key], ratio(g["positives"], s[name]["total_positives"]), f"{g['target_share']:.2%}"])
+            values.extend([1, g["positive_share"]])
+        bars(root, fig.axes[0], values, True)
+        match_labels(labels[:len(shares)], shares)
+        match_labels(labels[-len(totals):], totals)
+        assert [a.get_segments()[0][0, 0] for a in fig.axes[0].collections] == [.8, .1, .1]
+    elif name == "epitope_abundance":
+        metrics = []
+        for k, label in [("top_1", "Top 1"), ("top_10", "Top 10"), ("singletons", "Singletons")]:
+            metrics.extend([label, *(metric(g[k]) for g in s[name].values())])
+        match_labels(labels[-len(metrics):], metrics)
+        for i, (ax, group) in enumerate(zip(fig.axes, s[name].values(), strict=True), 1):
+            xy = np.array([(int(k), v / group["distinct_epitopes"]) for k, v in group["distribution"].items()])
+            node = root.find(f".//{{*}}g[@id='{name}-PathCollection_{i}']")
+            points(ax, ax.collections[-1], node, xy)
+    else:
+        expected = heatmap(name, s)
+        match_labels(labels[:len(expected)], expected)
+        rest = labels[len(expected)+2:]
+        if name.startswith("donor"):
+            tail = []
+            for key, group in s[name].items():
+                tail.append(LABELS[key])
+                if name == "donor_reuse":
+                    tail.extend([num(group["max_uses"]), metric(group["positive_overlap"])])
+            match_labels(rest[:len(tail)], tail)
+        if name in ("nearest_distance", "sequence_overlap"):
+            for i, ref in enumerate(s["files"][1:], 1):
+                assert f"Ref {i} · {ref['filename']}" in rest
