@@ -38,7 +38,7 @@ def build_csv(data: CsvInput, refs: list[CsvInput], *, output: Path = Path("outp
     if report:
         from tcrkit.reporting.report import require_report_dependencies, write_build_report
 
-        require_report_dependencies()
+        require_report_dependencies(build=True)
     user, references = read_inputs(data, refs)
     print("CDR3B uses the leading C heuristic. Trimmed sequences starting with C "
           "may miss padding and complete non-C sequences may receive extra C/F.")

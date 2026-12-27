@@ -7,8 +7,11 @@ from textwrap import wrap
 from matplotlib import rc_context
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator
+
+from tcrkit.reporting.embeddings import Projection
 
 INK = "#19354a"
 MUTED = "#526b80"
@@ -395,12 +398,72 @@ def _label_lengths(stats: dict, task_range: list[int]) -> Figure:
     return fig
 
 
-def _views(summary: dict) -> Iterator[tuple[str, Figure]]:
+def umap_figure(field: str, projection: Projection) -> Figure:
+    """Use one coordinate system for the union and each split highlight."""
+    info, xy = projection.summary, projection.coordinates
+    title = f"{FIELDS[field]} UMAP"
+    if xy is None:
+        fig = Figure(figsize=(9, 1.45))
+        fig.text(.03, .65, title, weight="bold", fontsize=14)
+        fig.text(.03, .32, info["reason"], color=MUTED)
+        return fig
+
+    n = len(xy)
+    fig = Figure(figsize=(9, 7.5))
+    fig.text(.03, .95, title, weight="bold", fontsize=14)
+    fig.text(.97, .95, f"{n:,} distinct sequences", ha="right", color=TEAL, weight="bold")
+    fig.text(.03, .915, "Each point represents one exported sequence. Grey points belong to other splits.",
+             color=MUTED)
+    axes = fig.subplots(2, 2, sharex=True, sharey=True).ravel()
+    fig.subplots_adjust(left=.08, right=.97, bottom=.09, top=.79, hspace=.3, wspace=.12)
+    fig.supxlabel("UMAP 1", fontsize=10, color=MUTED)
+    fig.supylabel("UMAP 2", fontsize=10, color=MUTED)
+    # Adjust marker area for crowded panels without thinning the data.
+    scale = max(.18, min(2.5, (1000 / n) ** .5))
+    styles = {
+        "train": (BLUE, "o", 9, .68),
+        "internal_test": (TEAL, "^", 23, .85),
+        "external_test": ("#c25321", "s", 25, .9),
+        "shared": ("#743c92", "D", 30, .95),
+        "background": ("#b7c5cf", "o", 7, .55),
+    }
+    labels = dict(SPLIT_LABELS)
+    if info["shared"]:
+        labels["shared"] = "Shared"
+    handles = [Line2D([], [], linestyle="none", marker=styles[key][1], color=styles[key][0],
+                      label=label) for key, label in labels.items()]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(.5, .904),
+               ncol=len(handles), frameon=False, handletextpad=.2)
+
+    def layer(ax, view, key, mask):
+        if mask.any():
+            color, marker, size, alpha = styles[key]
+            ax.scatter(*xy[mask].T, s=size * scale, color=color, marker=marker, alpha=alpha,
+                       linewidths=0, label=key, gid=f"{field}-{view}-{key}")
+
+    axes[0].set_title(f"Overview  ·  {n:,} points")
+    for name, mask in projection.members.items():
+        layer(axes[0], "overview", name, mask & ~projection.shared)
+    layer(axes[0], "overview", "shared", projection.shared)
+    for ax, (name, mask) in zip(axes[1:], projection.members.items(), strict=True):
+        ax.set_title(f"{SPLIT_LABELS[name]}  ·  {ratio(info['split_sizes'][name], n)}")
+        layer(ax, name, "background", ~mask)
+        layer(ax, name, name, mask)
+    for ax in axes:
+        ax.set_facecolor("#f6f9fb")
+        ax.tick_params(labelsize=8)
+        ax.margins(.07)
+    return fig
+
+
+def _views(summary: dict, projections: dict[str, Projection] | None) -> Iterator[tuple[str, Figure]]:
     yield "cdr3_length", _lengths(summary["cdr3_length"], receptor=True)
     yield "epitope_length", _lengths(summary["epitope_length"], receptor=False)
     yield "hla_distribution", _hla(summary["hla"])
     yield "cleaning_flow", _flow(summary["cleaning"])
     if summary["mode"] == "build":
+        if projections is None:
+            raise ValueError("Build figures require both UMAP projections.")
         yield "split_summary", _split_summary(summary["split_summary"])
         yield "epitope_abundance", _abundance(summary["epitope_abundance"])
         yield "sequence_overlap", _sequence_overlap(summary["sequence_overlap"])
@@ -410,15 +473,17 @@ def _views(summary: dict) -> Iterator[tuple[str, Figure]]:
         yield "donor_reuse", _donor_shares(summary["donor_reuse"], reuse=True)
         yield "positive_negative_cdr3_length", _label_lengths(
             summary["positive_negative_cdr3_length"], summary["cdr3_length"]["task_range"])
+        yield "cdr3_umap", umap_figure("cdr3b", projections["cdr3b"])
+        yield "epitope_umap", umap_figure("epitope", projections["epitope"])
 
 
-def draw_figures(summary: dict) -> Iterator[tuple[str, bytes]]:
+def draw_figures(summary: dict, projections: dict[str, Projection] | None) -> Iterator[tuple[str, bytes]]:
     """Render selectable text without pyplot, a display server or a global backend switch."""
     with rc_context({"svg.fonttype": "none", "svg.hashsalt": "tcrkit", "font.size": 10,
                      "text.color": INK, "axes.labelcolor": MUTED, "xtick.color": MUTED,
                      "ytick.color": MUTED, "axes.linewidth": 0, "xtick.major.size": 0,
                      "ytick.major.size": 0, "text.usetex": False}):
-        for name, fig in _views(summary):
+        for name, fig in _views(summary, projections):
             stream = BytesIO()
             fig.savefig(stream, format="svg", metadata={"Date": None})
             yield name, stream.getvalue()

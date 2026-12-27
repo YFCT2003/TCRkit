@@ -1,18 +1,21 @@
 """Create inspection and build reports in a staging directory."""
 import base64
 import json
+import random
 import sys
 import tomllib
 from importlib import import_module, metadata
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import pandas as pd
 
 from tcrkit import defaults
 from tcrkit.cleaning import clean_user
 from tcrkit.readers import RELEASE, CsvInput, InputError, print_message, read_inputs
 from tcrkit.reference import build_reference
+from tcrkit.reporting.embeddings import Projection, project
 from tcrkit.reporting.inputs import input_statistics
 from tcrkit.reporting.splits import split_statistics
 
@@ -27,15 +30,25 @@ def _version() -> str:
     return metadata.version("tcrkit")
 
 
-def require_report_dependencies() -> None:
-    for name in ("matplotlib", "jinja2"):
-        try:
-            import_module(name)
-        except ImportError as exc:
-            raise InputError(
-                f"Cannot load {name} ({exc}). Install report dependencies with "
-                "python -m pip install matplotlib Jinja2."
-            ) from exc
+def require_report_dependencies(*, build: bool = False) -> None:
+    packages = {"matplotlib": "matplotlib", "jinja2": "Jinja2"}
+    if build:
+        packages["umap"] = "umap-learn"
+    # The first UMAP import can consume global random numbers before splitting.
+    py_state, np_state = random.getstate(), np.random.get_state()
+    try:
+        for name in packages:
+            module = import_module(name)
+            if name == "umap" and not hasattr(module, "UMAP"):
+                raise ImportError("umap-learn is required for UMAP")
+    except ImportError as exc:
+        raise InputError(
+            f"Cannot load {name} ({exc}). Install report dependencies with "
+            f"python -m pip install {' '.join(packages.values())}."
+        ) from exc
+    finally:
+        random.setstate(py_state)
+        np.random.set_state(np_state)
 
 
 def inspect_csv(data: CsvInput, *, output: Path) -> None:
@@ -63,6 +76,8 @@ def write_build_report(staged: Path, data: CsvInput, cleaned: pd.DataFrame,
                        checked_counts: dict[str, int]) -> None:
     """Reuse the full build evidence after check_csvs has accepted the staged files."""
     try:
+        splits, exports = split_statistics(staged, cleaned, references)
+        projections = {field: project(field, groups) for field, groups in exports.items()}
         summary = {
             "mode": "build", "version": _version(), "hla_release": RELEASE,
             "seed": defaults.SEED, "checks": "passed",
@@ -81,16 +96,18 @@ def write_build_report(staged: Path, data: CsvInput, cleaned: pd.DataFrame,
                 } for name in defaults.SPLITS
             },
             **input_statistics(data, cleaned, references),
-            **split_statistics(staged, cleaned, references),
+            **splits,
+            "umap": {field: view.summary for field, view in projections.items()},
         }
-        write_report(staged / "report", summary)
+        write_report(staged / "report", summary, projections=projections)
     except Exception as exc:
         # Renderer and template libraries can raise exceptions outside the CLI's
         # build error types. Preserve their message and abort the staged export.
         raise RuntimeError(f"Could not generate build report: {exc}") from exc
 
 
-def write_report(directory: Path, summary: dict) -> None:
+def write_report(directory: Path, summary: dict, *,
+                 projections: dict[str, Projection] | None = None) -> None:
     """Write the same aggregate data to JSON, standalone SVGs and a portable page."""
     from jinja2 import Environment, PackageLoader, StrictUndefined, TemplateError
 
@@ -104,7 +121,7 @@ def write_report(directory: Path, summary: dict) -> None:
         encoding="utf-8",
     )
     embedded = {}
-    for name, svg in draw_figures(summary):
+    for name, svg in draw_figures(summary, projections):
         (figures / f"{name}.svg").write_bytes(svg)
         embedded[name] = base64.b64encode(svg).decode("ascii")
     env = Environment(loader=PackageLoader("tcrkit.reporting"), autoescape=True,

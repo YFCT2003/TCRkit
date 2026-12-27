@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["hypothesis", "pytest", "matplotlib", "Jinja2"]
+dev = ["hypothesis", "pytest", "matplotlib", "Jinja2", "umap-learn"]
 report = ["matplotlib", "Jinja2", "umap-learn"]
 
 [project.scripts]

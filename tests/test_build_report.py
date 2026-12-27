@@ -22,7 +22,8 @@ TARGETS = {"train": .8, "internal_test": .1, "external_test": .1}
 CSVS = {f"{name}.csv" for name in TARGETS}
 FIGURES = ["cdr3_length", "epitope_length", "hla_distribution", "cleaning_flow",
            "split_summary", "epitope_abundance", "sequence_overlap", "nearest_distance",
-           "donor_distribution", "donor_reuse", "positive_negative_cdr3_length"]
+           "donor_distribution", "donor_reuse", "positive_negative_cdr3_length",
+           "cdr3_umap", "epitope_umap"]
 # SHA-256 of the original synthetic exports in split order, independent of local files.
 BASELINE = {
     "many": (
@@ -103,7 +104,7 @@ def assert_statistics(out):
 
 
 @pytest.mark.parametrize("case", ["many", "two"])
-def test_report_switch_and_checked_statistics(tmp_path, case, monkeypatch):
+def test_report_switch_and_checked_statistics(tmp_path, case):
     args = write_case(tmp_path / "inputs", case)
     plain, out = tmp_path / "plain", tmp_path / "with report"
     program = """
@@ -115,7 +116,6 @@ assert not {'matplotlib', 'jinja2', 'umap', 'tcrkit.reporting'}.intersection(sys
     run = subprocess.run([sys.executable, "-c", program, *args, "--out", str(plain)],
                          capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
-    monkeypatch.setitem(sys.modules, "umap", None)
     assert main([*args, "--out", str(out), "--report"]) == 0
     assert {p.name for p in plain.iterdir()} == CSVS
     assert {p.name for p in out.iterdir()} == CSVS | {"report"}
@@ -124,6 +124,19 @@ assert not {'matplotlib', 'jinja2', 'umap', 'tcrkit.reporting'}.intersection(sys
         assert data == (out / f"{name}.csv").read_bytes()
         assert hashlib.sha256(data).hexdigest() == digest
     stats, page = assert_statistics(out)
+    for field in ("cdr3b", "epitope"):
+        projection = stats["umap"][field]
+        n = projection["union_size"]
+        assert projection["version"] in page and projection["minimum_size"] == 3
+        if case == "two" and field == "epitope":
+            assert n == 2 and projection["parameters"]["n_neighbors"] is None
+            assert projection["fitted"] == projection["overview_points"] == 0
+            reason = projection["reason"]
+            assert "at least 3" in reason and reason in page
+            assert reason in (out / "report/figures/epitope_umap.svg").read_text(encoding="utf-8")
+        else:
+            assert n == projection["fitted"] == projection["overview_points"] > 0
+            assert projection["reason"] is None
     _, first, second = stats["files"]
     assert first["filename"] == second["filename"] == "train.csv"
     assert first["columns"] == {"cdr3b": "CDR3_beta", "epitope": "MT_pep"}
@@ -150,9 +163,9 @@ def test_reference_evidence_and_publish_order(tmp_path, monkeypatch):
         events.append("checked")
         return counts
 
-    def rendered(directory, summary):
+    def rendered(directory, summary, **kwargs):
         assert not out.exists()
-        write(directory, summary)
+        write(directory, summary, **kwargs)
         events.append("rendered")
 
     def published(path, target):
@@ -173,7 +186,7 @@ def test_reference_evidence_and_publish_order(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("failure", ["check", "summary.json", "epitope_abundance.svg",
-                                     "donor_reuse.svg", "report.html"])
+                                     "donor_reuse.svg", "epitope_umap.svg", "report.html"])
 def test_atomic_failure(tmp_path, monkeypatch, capsys, failure):
     args = write_case(tmp_path / "inputs", "two")
     old = tmp_path / "existing"
@@ -206,7 +219,7 @@ def test_atomic_failure(tmp_path, monkeypatch, capsys, failure):
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*.csv")}
 
 
-@pytest.mark.parametrize("package", ["matplotlib", "jinja2"])
+@pytest.mark.parametrize("package", ["matplotlib", "jinja2", "umap"])
 def test_build_preflight(tmp_path, monkeypatch, capsys, package):
     args = write_case(tmp_path / "inputs", "two")
     monkeypatch.setattr(pipeline, "read_inputs", lambda *_: pytest.fail("read before preflight"))

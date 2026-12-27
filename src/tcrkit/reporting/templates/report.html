@@ -73,7 +73,8 @@ footer { color:#526b80; font-size:.9rem }
   <nav><a href="#cdr3">CDR3β</a><a href="#epitope">Epitope</a><a href="#hla">HLA</a><a href="#flow">Eligibility</a>
     {% if build %}<a href="#splits">Splits</a><a href="#abundance">Abundance</a>
     <a href="#overlap">Overlap</a><a href="#distance">Distance</a>
-    <a href="#donors">Donors</a><a href="#reuse">Reuse</a><a href="#lengths">Labels</a>{% endif %}
+    <a href="#donors">Donors</a><a href="#reuse">Reuse</a><a href="#lengths">Labels</a>
+    <a href="#cdr3_umap">UMAP</a>{% endif %}
   </nav>
 </header>
 <p><small>{{ "CHECKED CSV EXPORT" if build else "INPUT INSPECTION" }}</small></p>
@@ -392,6 +393,50 @@ The input distributions and eligibility counts describe the user table unless a 
     </table>
   </details>
 </section>
+{% for field, name, label in [("cdr3b", "cdr3_umap", "CDR3β"), ("epitope", "epitope_umap", "Epitope")] %}
+{% set u = s.umap[field] %}
+{% set params = u.parameters %}
+<section id="{{ name }}">
+  <h2><span>{{ 11 + loop.index }}</span>{{ label }} UMAP</h2>
+  {% if field == "cdr3b" %}
+  <p>Each receptor contributes its overlapping 2-mer frequencies across 400 possible pairs.
+  This representation loses global order. Different sequences can have identical frequencies
+  and still enter the fit separately.</p>
+  {% else %}
+  <p>Each 9-mer contributes nine ordered one-hot vectors of 20 residues each.
+  {% if not u.reason %}An epitope shared across splits has one diamond in the overview and
+  the same coordinates in every split that contains it.{% endif %}</p>
+  {% endif %}
+  <p>The three checked CSVs contain <b>{{ "{:,}".format(u.union_size) }}</b> distinct {{ "epitope" if field == "epitope" else label }} sequences
+  across positive and presumed negative rows. Each sequence counts once, regardless of reuse.
+  Reference files and unused donors contribute no additional points.</p>
+  {{ chart(name, u.reason or label ~ " UMAP overview and split highlights") }}
+  {% if u.reason %}
+  <p class="note">{{ u.reason }} The fit and overview both contain zero points.</p>
+  {% else %}
+  <p>All four panels use the same fit and axis ranges. The highlighted shares use the full union
+  as their denominator. <b>{{ ratio(u.shared, u.union_size) }}</b> belong to multiple splits.</p>
+  {% endif %}
+  <details><summary>Fit settings and coverage</summary>
+    <p>umap-learn {{ u.version }} · {{ u.encoding }} ({{ u.dimensions }} features) · {{ params.metric }} distance ·
+    {{ params.init }} initialization · minimum {{ u.minimum_size }} distinct sequences</p>
+    {% if not u.reason %}
+    <p>{{ params.n_components }} dimensions · {{ params.n_neighbors }} neighbors · minimum distance {{ params.min_dist }} ·
+    random seed {{ params.random_state }} · {{ params.n_jobs }} worker</p>
+    {% endif %}
+    <table>
+      <tr><th>Coverage</th><th>Sequences / distinct union</th></tr>
+      <tr><td>Fitted</td><td>{{ ratio(u.fitted, u.union_size) }}</td></tr>
+      <tr><td>Overview points</td><td>{{ ratio(u.overview_points, u.union_size) }}</td></tr>
+      {% for split, size in u.split_sizes.items() %}
+      <tr><td>{{ split_labels[split] }}</td><td>{{ ratio(size, u.union_size) }}</td></tr>
+      {% endfor %}
+    </table>
+  </details>
+  <p class="note">Use this two-dimensional view for exploration only. Overlap or separation
+  in the projection cannot establish or rule out leakage.</p>
+</section>
+{% endfor %}
 {% endif %}
 <footer>TCRkit {{ s.version }} · IPD-IMGT/HLA {{ s.hla_release }} · {{ "Checked CSV export" if build else "User input only" }}</footer>
 </main>

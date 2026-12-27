@@ -33,9 +33,10 @@ def _abundance(counts: Counter[str]) -> dict:
     }
 
 
-def split_statistics(directory: Path, user: pd.DataFrame,
-                     references: list[tuple[CsvInput, pd.DataFrame]]) -> dict:
-    """Count both labels for output diversity and only positive triplets for abundance."""
+def split_statistics(
+    directory: Path, user: pd.DataFrame, references: list[tuple[CsvInput, pd.DataFrame]],
+) -> tuple[dict, dict[str, dict[str, set[str]]]]:
+    """Return aggregate statistics and both-label CSV sequence sets for joint fits."""
     splits, abundance = {}, {}
     positive_receptors, negatives = {}, {}
     exports = {"cdr3b": {}, "epitope": {}}
@@ -70,4 +71,4 @@ def split_statistics(directory: Path, user: pd.DataFrame,
     return {"split_summary": {"total_positives": total, "splits": splits},
             "epitope_abundance": abundance, **sequence_statistics(exports, references),
             **donor_statistics(positive_receptors, negatives, user,
-                               [table for _, table in references])}
+                               [table for _, table in references])}, exports

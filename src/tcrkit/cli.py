@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
                        metavar="TRAIN.csv", help="start one reference with its own columns")
     build.add_argument("--report", action="store_true",
                        help="include an offline report on inputs, splits, epitope abundance, "
-                            "sequence distances and donor use in report/")
+                            "sequence distances, donor use and UMAP in report/")
     columns = (
         ("cdr3b", "confirmed beta-chain CDR3 (required for every file)"),
         ("epitope", "epitope (required for every file)"),
