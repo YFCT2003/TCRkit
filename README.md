@@ -1,5 +1,7 @@
 # TCRkit
 
+## Description
+
 TCRkit builds training and test datasets for comparing TCR–pMHC binding predictors.
 
 Models can appear to generalize better when their training data contain the same
@@ -40,14 +42,17 @@ mamba activate TCRkit
 
 ### pip
 
-In an activated environment with Python 3.11 or later, run the following from the repository root.
+In an activated environment with Python 3.11 or later, run one of these commands from the repository root.
 
 ```bash
+# Build CSV datasets only
 python -m pip install -e .
+
+# Build CSV datasets, inspect inputs and generate reports
+python -m pip install -e ".[report]"
 ```
 
-For input inspection and build reports, use `python -m pip install -e ".[report]"`
-instead. The Conda development environment already includes these dependencies.
+The Conda development environment already includes the report dependencies.
 
 **Offline HLA mapping.** The repository includes all seven required IPD-IMGT/HLA
 files (53.5 MB). Once dependencies are installed, the first build can run offline.
