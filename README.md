@@ -2,12 +2,13 @@
 
 ## Description
 
-TCRkit builds training and test datasets for comparing TCR–pMHC binding predictors.
+TCRkit is a Python toolkit for building reproducible, leakage-aware datasets
+for benchmarking TCR–pMHC binding predictors.
 
-Models can appear to generalize better when their training data contain the same
-or nearly identical receptors as the test set. TCRkit uses your labelled records
-to build a shared benchmark and checks both test sets against the training tables
-you supply for the models being compared.
+Sequence overlap between training and test datasets can lead to overly optimistic
+estimates of model generalization. TCRkit integrates multiple reference training
+datasets, enforces sequence-based isolation, and generates matched negative
+samples to support consistent evaluation across models.
 
 **Current scope** · Human HLA-A, HLA-B and HLA-C · 9-residue peptides · CDR3β lengths of 10–20 residues after normalization
 
