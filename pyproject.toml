@@ -18,8 +18,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["hypothesis", "pytest", "matplotlib", "Jinja2", "umap-learn"]
-report = ["matplotlib", "Jinja2", "umap-learn"]
+dev = ["hypothesis", "pytest", "matplotlib", "Jinja2", "umap-learn", "numba>=0.59"]
+report = ["matplotlib", "Jinja2", "umap-learn", "numba>=0.59"]
 
 [project.scripts]
 tcrkit = "tcrkit.cli:main"
