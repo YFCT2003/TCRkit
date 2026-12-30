@@ -97,6 +97,8 @@ def test_detect_corruption(tmp_path, monkeypatch):
     reject(report / "summary.json", f'"denominator": {n}'.encode(), b'"denominator": 999',
            r"files.0.cdr3.denominator")
     reject(report / "report.html", b"100.00%", b"99.99%", "HTML")
+    reject(report / "report.html", b"Total exported samples<strong>", b"Total exported samples<strong>9", "HTML metrics")
+    reject(report / "report.html", b'#flow">Eligible positive', b'#cdr3">Eligible positive', "HTML metrics")
     reject(report / "figures/cleaning_flow.svg", b"100.00%", b"99.99%", r"cleaning_flow.svg: label 1.*99.99%")
     reject(report / "report.html", b"base64,P", b"base64,Q", "embedded")
     used = {c for _, c, _, _, _ in result.pairs} | {p[-1] for p in result.pairs}

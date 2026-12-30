@@ -1,76 +1,134 @@
 * { box-sizing:border-box }
-body { margin:auto; background:#f4f7f8; color:#19354a; font:16px/1.55 system-ui,sans-serif }
-main { max-width:1000px; margin:auto; padding:0 24px 3rem }
-header, nav, .metrics { display:flex; align-items:center; gap:1.2rem; flex-wrap:wrap }
-header { justify-content:space-between; padding:1.2rem 0; border-bottom:1px solid #cedbe1 }
-header strong { font-size:1.25rem; letter-spacing:-.04em }
-a, summary { color:#076b64; font-weight:600; text-underline-offset:4px }
-nav { font-size:.9rem; gap:.65rem 1rem }
-h1, h2 { letter-spacing:-.035em; line-height:1.2; margin:.4rem 0 1rem }
-h1 { font-size:clamp(2rem,5vw,3rem) }
-h2 { font-size:1.65rem }
-h2 span, small { color:#08786f; font-size:.8rem; font-weight:700; letter-spacing:.09em }
-h2 span { margin-right:1rem }
-section, .metrics { background:white; border:1px solid #dbe5e9; border-radius:12px; padding:2rem; margin:1.25rem 0 }
-.metrics { background:#19354a; color:#dbecf1; padding:1.4rem 2rem }
-.metrics div { flex:1; min-width:130px; font-size:.87rem }
-.metrics b { display:block; color:white; font-size:1.9rem; font-variant-numeric:tabular-nums }
-.note { padding:.2rem 1rem; border-left:4px solid #d69236; background:#fffaef }
-p { margin:.65rem 0; overflow-wrap:anywhere }
-img { display:block; width:100%; min-width:540px }
-.scroll, details { overflow-x:auto }
-.scroll { margin:1.2rem 0; border-block:1px solid #e6edf1 }
-details { margin:.6rem 0 }
-summary { cursor:pointer; padding:.4rem 0 }
-table { width:100%; border-collapse:collapse; font-size:.92rem; margin:.65rem 0 }
-td, th { text-align:right; padding:.5rem .7rem; border-bottom:1px solid #e6edf1; font-variant-numeric:tabular-nums }
-th, tr:nth-child(even) { background:#f4f7f8 }
-td:first-child, th:first-child { text-align:left }
-tr:target td { background:#fff1cf }
-tr:target { scroll-margin-top:6rem }
-td:first-child { overflow-wrap:anywhere }
-code { overflow-wrap:anywhere }
-footer { color:#526b80; font-size:.9rem }
-figure { margin:1rem 0; text-align:right; font-size:.87rem }
+:root {
+  --ink:#14273b; --accent:#174d80; --pale:#e4f0fc; --line:#c8ccce; --muted:#4a5155;
+  --rail:250px; scroll-padding-top:18px
+}
+body { margin:0; color:#192129; background:white; font:15px/1.48 Arial,sans-serif; font-variant-numeric:tabular-nums }
+a, summary, button, select { color:var(--accent); cursor:pointer; font-weight:600 }
+a { text-underline-offset:3px }
+button, select { background:white; font:inherit; color:var(--ink) }
+button { border:0; font-weight:bold; padding:6px 0 }
+select { padding:5px; border:1px solid var(--line); border-radius:4px }
+button:hover, summary:hover { color:var(--accent) }
+:focus-visible { outline:2px solid #3676ac; outline-offset:2px }
+.tools { background:white; color:var(--ink); z-index:2; font-size:13px }
+.tools a, .metrics a { color:inherit; text-decoration:none }
+.brand { display:flex; align-items:center; gap:8px; font:bold 25px Arial; letter-spacing:-1px }
+.partlink { margin:17px 8px 6px; padding-top:8px; border-top:1px solid #637381; font-weight:bold; line-height:1.3 }
+nav a { display:flex; align-items:center; gap:10px; padding:7px 9px; font-weight:400; line-height:1.3 }
+nav span, .heading span { font:normal 12px Consolas,monospace; color:var(--muted) }
+nav a:hover, nav a[aria-current], .metrics a:hover { background:var(--pale); color:var(--accent) }
+nav a[aria-current] { box-shadow:inset 3px 0 #3676ac; font-weight:bold }
+nav a[aria-current] span { color:inherit }
+#menu { display:none }
+main { max-width:1280px; margin:auto; padding:30px 3.4vw 70px }
+header { border-top:4px solid var(--ink); padding-top:15px; font-size:13px; overflow-wrap:anywhere }
+.intro { display:grid; grid-template-columns:1.4fr 1fr; gap:30px; color:var(--ink) }
+.overline { font-weight:600; letter-spacing:.04em }
+h1, h2, h3, h4 { color:var(--ink); margin:0; line-height:1.25 }
+h1 { font-size:33px; letter-spacing:-.035em; margin:6px 0 }
+h2 { font-size:23px }
+h4 { margin:1rem 0 .5rem }
+.metrics a {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 0;
+  border-bottom:1px solid var(--line); color:var(--muted); font-weight:400
+}
+.metrics strong { font:bold 16px Consolas,monospace; color:var(--ink) }
+.part { border-bottom:2px solid var(--ink); margin-top:29px; padding-bottom:12px }
+.part p { margin:5px 0 0; font-size:14px }
+section { padding:22px 0; border-bottom:1px solid var(--line) }
+.heading { display:flex; gap:13px; align-items:baseline; font-size:18px; letter-spacing:-.02em }
+.heading span { color:var(--accent); font-size:15px }
+p { margin:.55rem 0; color:var(--muted); overflow-wrap:anywhere }
+b { color:var(--ink) }
+.note { padding:.4rem .8rem; border-left:3px solid #d69236; background:#fffaef }
+.hint, footer, figure, details { font-size:13px }
+footer { color:var(--muted); padding-top:20px }
+figure { margin:1rem 0; text-align:right }
 figure .scroll { margin:0 0 .4rem }
-.tools:not([hidden]) {
-  display:flex; align-items:center; gap:1rem; position:sticky; top:0; z-index:1;
-  padding:.7rem 0; background:#f4f7f8; border-bottom:1px solid #cedbe1; font-size:.9rem
+/* Keep full-width figures legible on small screens using local scrolling. */
+figure img { display:block; width:100%; min-width:800px }
+.scroll, details { overflow-x:auto }
+details { margin:.45rem 0; background:#f5f7f9 }
+details p { padding:0 12px }
+summary { color:var(--ink); cursor:pointer; padding:10px 12px }
+table { width:100%; border-collapse:collapse; background:white; font-size:13px; margin:.45rem 0 }
+td, th { text-align:right; padding:8px 11px; border-bottom:1px solid #dbe2ea }
+th, tr:nth-child(even) { background:#f5f7f9 }
+td:first-child, th:first-child { text-align:left }
+td:first-child, code, #overlap td, #distance td { overflow-wrap:anywhere }
+tr:target td { background:#fff1cf }
+@media screen and (min-width:1011px) {
+  .build { padding-left:var(--rail) }
+  .build .tools {
+    position:fixed; inset:0 auto 0 0; width:var(--rail); border-right:1px solid var(--line);
+    padding:20px 16px; display:flex; flex-direction:column; gap:12px
+  }
+  .build nav { overflow-y:auto }
+  .build .brand, .build #print { padding-left:8px; text-align:left }
+  .build label:not([hidden]) { display:flex; align-items:center; justify-content:space-between; margin-left:8px }
+  :root:has(.inspect) { scroll-padding-top:76px }
+  .inspect .tools {
+    position:sticky; top:0; display:flex; align-items:center; gap:20px; padding:0 3.4vw;
+    height:60px; border-bottom:1px solid var(--line)
+  }
+  .inspect nav { display:flex; gap:4px }
+  .inspect #print { margin-left:auto }
 }
-.tools a { margin-right:auto }
-button, select {
-  font:inherit; font-weight:600; padding:.42rem .6rem; cursor:pointer;
-  border:1px solid #08786f; border-radius:6px; background:white; color:#076b64
+@media screen and (min-width:1201px) {
+  .comparison { display:grid; grid-template-columns:23% minmax(0,1fr); gap:24px }
+  .comparison figure { margin:0 }
+  .comparison img { min-width:0 }
+  .comparison .heading { display:block }
+  .comparison .heading span { display:block; margin-bottom:8px }
 }
-button { background:#076b64; color:white }
-button:hover { background:#19354a }
-.hint { color:#526b80; font-size:.9rem }
-section { scroll-margin-top:4.5rem }
-@media(max-width:660px) {
-  main, section, .metrics { padding:1rem }
-  header { padding-top:0 }
-  nav { gap:.6rem 1rem }
-  .tools:not([hidden]) { gap:.4rem; flex-wrap:wrap; font-size:.8rem }
-  .tools select, .tools button { padding:.42rem .25rem }
-  section { scroll-margin-top:7rem }
+@media screen and (max-width:1010px) {
+  :root { scroll-padding-top:72px }
+  :root:has(.build) { scroll-padding-top:108px }
+  .tools {
+    position:sticky; top:0; display:flex; align-items:center; flex-wrap:wrap; gap:0 14px;
+    padding:9px 4%; border-bottom:1px solid var(--line)
+  }
+  .brand { font-size:21px }
+  #menu:not([hidden]) { display:block; margin-left:auto }
+  .tools label { order:1; width:100%; text-align:right; padding-top:4px }
+  .tools select { margin-left:6px }
+  nav { width:100% }
+  #menu:not([hidden]) + nav { display:none }
+  #menu[aria-expanded="true"] + nav {
+    display:block; position:absolute; right:0; top:100%; width:min(340px,100%); padding:8px 15px 15px;
+    background:white; max-height:calc(100dvh - 108px); overflow-y:auto; box-shadow:0 10px 20px #0f29392b
+  }
+  nav a { padding-block:10px }
+}
+@media screen and (max-width:700px) {
+  main { padding:22px 16px 55px }
+  .intro { display:block }
+  .metrics { margin:14px 0 }
+  h1 { font-size:28px }
+  .tools { gap:0 8px }
+  table { width:max-content; min-width:100% }
+  td { max-width:260px }
+  figure::before { content:"Scroll horizontally to view the full figure →"; display:block; text-align:left; color:var(--muted) }
 }
 @media print {
-  @page { margin:12mm }
-  body { background:white; font-size:10pt; line-height:1.35 }
-  main, section, .metrics { padding:0; border:0 }
-  nav, .tools:not([hidden]), [download], .hint { display:none }
-  section { break-before:page; margin:0 }
+  @page { size:A4; margin:12mm }
+  body { font-size:10pt; line-height:1.35 }
+  main { padding:0; max-width:none }
+  .tools, [download], .hint { display:none }
+  .part, section { break-before:page; margin:0 }
+  .part + section { break-before:auto }
+  section { padding:8pt 0; border:0 }
   figure, tr, .metrics, .note { break-inside:avoid }
-  h2, h3, summary, caption { break-after:avoid }
-  h2 { margin:0 0 6pt; font-size:16pt }
+  h2, h3, h4, summary, caption, .part { break-after:avoid }
+  h1 { font-size:20pt }
+  h2 { font-size:16pt }
   h3, figure, figure .scroll, p, table, .scroll, details { margin:4pt 0 }
   summary { padding:2pt 0 }
-  .metrics, .metrics b { color:#19354a; background:white }
-  .scroll, details { overflow:visible }
-  img { min-width:0; max-height:128mm; object-fit:contain }
-  table { font-size:9pt }
-  td, th { padding:2pt 3pt; overflow-wrap:normal }
-  td:first-child { overflow-wrap:normal }
-  #overlap td, #distance td, #cdr3 td:first-child { overflow-wrap:anywhere }
+  .scroll, details { overflow:visible; background:white }
+  details p { padding:0 }
+  figure img { min-width:0; max-height:128mm; object-fit:contain }
+  table { font-size:9pt; line-height:1.2 }
+  td, th { padding:1.5pt 3pt; overflow-wrap:normal }
   thead { break-after:avoid }
 }

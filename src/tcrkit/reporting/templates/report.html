@@ -11,12 +11,34 @@
 {% set c = s.cdr3_length %}
 {% set e = s.epitope_length %}
 {% set h = s.hla %}
+{% set modules = {
+  "cdr3": ("01", "Receptor length"), "epitope": ("02", "Epitope length"),
+  "hla": ("03", "HLA distribution"), "flow": ("04", "Positive eligibility"),
+  "splits": ("05", "Split sizes"), "abundance": ("06", "Epitope abundance"),
+  "overlap": ("07", "Sequence overlap"), "distance": ("08", "Nearest edit distance"),
+  "donors": ("09", "Donor tiers"), "reuse": ("10", "Donor reuse"),
+  "lengths": ("11", "CDR3β length by label"), "cdr3_umap": ("12", "CDR3β UMAP"),
+  "epitope_umap": ("13", "Epitope UMAP")
+} %}
+{% set parts = {
+  "cdr3": ("Part I · Input Data Quality", "Review the input rows and see how filtering changes eligibility."),
+  "splits": ("Part II · Dataset Composition and Isolation", "Compare split sizes, epitope frequencies and sequence distances across splits and references."),
+  "donors": ("Part III · Negative Sampling Analysis", "Check donor selection, reuse and length differences between labels."),
+  "cdr3_umap": ("Part IV · UMAP Visualization", "Explore the two-dimensional projections of receptors and epitopes.")
+} %}
+{% macro part(key) %}
+{% if build %}<div class="part"><h2>{{ parts[key][0] }}</h2><p>{{ parts[key][1] }}</p></div>{% endif %}
+{% endmacro %}
+{% macro heading(key) -%}
+  {% set level = "h3" if build else "h2" %}
+  <{{ level }} class="heading"><span>{{ modules[key][0] }}</span>{{ modules[key][1] }}</{{ level }}>
+{%- endmacro %}
 {% macro source_name(file, index) -%}
   {% if build %}{{ "Reference " ~ index if index else "User" }} · {% endif %}{{ file.filename }}
 {%- endmacro %}
 {% macro chart(name, description) %}
 <figure>
-  <div class="scroll"><img alt="{{ description }}" src="data:image/svg+xml;base64,{{ images[name] }}"></div>
+  <div class="scroll" tabindex="0"><img alt="{{ description }}" src="data:image/svg+xml;base64,{{ images[name] }}"></div>
   <a hidden download="{{ name }}.svg" aria-label="Download SVG · {{ description }}">Download SVG ↓</a>
 </figure>
 {% endmacro %}
@@ -25,7 +47,7 @@
   <summary>{{ label }}</summary>
   {% if counts and total %}
   <table>
-    <tr><th>{{ unit }}</th><th>Rows / {{ "{:,}".format(total) }} rows</th></tr>
+    <thead><tr><th>{{ unit }}</th><th>Rows / {{ "{:,}".format(total) }} rows</th></tr></thead>
     {% for key, count in counts.items() %}
     <tr><td>{{ key }}</td><td>{{ ratio(count, total) }}</td></tr>
     {% endfor %}
@@ -34,36 +56,45 @@
   {% else %}<p>No matching rows.</p>{% endif %}
 </details>
 {% endmacro %}
-<main>
-<header id="top">
-  <strong>TCRkit</strong>
-  <nav><a href="#cdr3">CDR3β</a><a href="#epitope">Epitope</a><a href="#hla">HLA</a><a href="#flow">Eligibility</a>
-    {% if build %}<a href="#splits">Splits</a><a href="#abundance">Abundance</a>
-    <a href="#overlap">Overlap</a><a href="#distance">Distance</a>
-    <a href="#donors">Donors</a><a href="#reuse">Reuse</a><a href="#lengths">Labels</a>
-    <a href="#cdr3_umap">CDR3β UMAP</a><a href="#epitope_umap">Epitope UMAP</a>{% endif %}
+<body class="{{ s.mode }}" id="top">
+<div class="tools">
+  <a href="#top" class="brand" aria-label="TCRkit · Back to top">
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+      <path d="M5 7l11 11 11-11M16 18v10"/><path d="M5 17l5 5m17-5-5 5M12 5l4 4 4-4" stroke-width="2"/>
+    </svg>TCRkit
+  </a>
+  <button id="menu" type="button" aria-controls="toc" aria-expanded="false" hidden>Contents ☰</button>
+  <nav id="toc" aria-label="Contents">
+    {% for key, (number, label) in modules.items() if build or number <= "04" %}
+    {% if build and key in parts %}<div class="partlink">{{ parts[key][0] }}</div>{% endif %}
+    <a href="#{{ key }}"><span>{{ number }}</span>{{ label }}</a>
+    {% endfor %}
   </nav>
-</header>
-<div class="tools" hidden>
-  <a href="#top">↑ Contents</a>
   {% if build %}
-  <label>Split tables
+  <label hidden>Split tables
     <select id="split">
       <option value="">All splits</option>
       {% for key, label in split_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
     </select>
   </label>
   {% endif %}
-  <button id="print" type="button">Print report</button>
+  <button id="print" type="button" hidden>Print report</button>
 </div>
-<p><small>{{ "CHECKED CSV EXPORT" if build else "INPUT INSPECTION" }}</small></p>
-<h1>{{ title }} report</h1>
-<p>{{ user.filename }} · Target criteria · Human TCRs · HLA-A, B or C · {{ e.task_length }}-mer epitopes · CDR3β {{ c.task_range | join("–") }} aa</p>
+<main>
+<header>
+<div class="intro">
+<div>
+  <div class="overline">{{ "Checked CSV export" if build else "Input inspection" }} · {{ user.filename }}</div>
+  <h1>{{ title }} report</h1>
+  <p>Target criteria · Human TCRs · HLA-A, B or C · {{ e.task_length }}-mer epitopes · CDR3β {{ c.task_range | join("–") }} aa</p>
+</div>
 <div class="metrics">
-  {% for label, value in [("Input rows", user.rows), ("Positive triplets", flow.positive_triplets),
-                           ("Eligible donor rows", flow.donor_rows), ("Distinct donors (eligible)", flow.distinct_donors)] %}
-  <div><b>{{ "{:,}".format(value) }}</b>{{ label }}</div>
-  {% endfor %}
+  <a href="#cdr3">Input rows<strong>{{ "{:,}".format(user.rows) }}</strong></a>
+  {% if build %}
+  <a href="#splits">Total exported samples<strong>{{ "{:,}".format(s.split_summary.splits.values() | sum(attribute="rows")) }}</strong></a>
+  {% endif %}
+  <a href="#flow">Eligible positive triplets<strong>{{ "{:,}".format(flow.positive_triplets) }}</strong></a>
+</div>
 </div>
 {% if not flow.positive_triplets %}
 {% set stop = flow.steps | selectattr("remaining", "equalto", 0) | first %}
@@ -94,15 +125,17 @@ and printed reports always show all splits.</p>
   {% for key, value in file.columns.items() %}<p><code>--{{ key }}</code> → {{ value }}</p>{% endfor %}
   {% endfor %}
 </details>
+</header>
+{{ part("cdr3") }}
 <section id="cdr3">
-  <h2><span>01</span>Receptor length</h2>
+  {{ heading("cdr3") }}
   <p>Within range after normalization among valid CDR3β rows · <b>{{ ratio(c.in_range, c.valid_rows) }}</b>.
   Both length distributions count the same valid input rows, including repeats and both labels.</p>
   {{ chart("cdr3_length", "CDR3β length before and after padding") }}
   <p>The leading C heuristic preserves valid sequences starting with C and adds C and F to the ends of others.
   Trimmed sequences starting with C may miss padding. Complete sequences starting with another residue may receive extra residues.</p>
   <div class="scroll"><table>
-    <tr><th>File</th><th>Kept</th><th>C/F added</th><th>Invalid</th></tr>
+    <thead><tr><th>File</th><th>Kept</th><th>C/F added</th><th>Invalid</th></tr></thead>
     {% for file in s.files %}
     <tr><td>{{ source_name(file, loop.index0) }}</td>
       {% for key in ["kept", "padded", "invalid"] %}<td>{{ ratio(file.cdr3.counts[key], file.rows) }}</td>{% endfor %}
@@ -114,7 +147,7 @@ and printed reports always show all splits.</p>
   {{ distribution("After padding", c.after, c.valid_rows, "Length (aa)") }}
 </section>
 <section id="epitope">
-  <h2><span>02</span>Epitope length</h2>
+  {{ heading("epitope") }}
   <p>{{ e.task_length }}-mers among valid epitope rows · <b>{{ ratio(e.in_range, e.valid_rows) }}</b>.
   {% if e.valid_rows != user.rows %}Coverage across all input rows · {{ ratio(e.in_range, user.rows) }}.{% endif %}
   Repeats count before filtering.</p>
@@ -123,19 +156,23 @@ and printed reports always show all splits.</p>
   {{ distribution("Length counts", e.counts, e.valid_rows, "Length (aa)") }}
 </section>
 <section id="hla">
-  <h2><span>03</span>HLA distribution</h2>
-  <p>Verified two-field alleles among all input rows · <b>{{ ratio(h.valid_rows, h.input_rows) }}</b>.
-  Each verified row contributes once, even if other fields are invalid.</p>
-  {{ chart("hla_distribution", "Top verified two-field alleles and remaining alleles") }}
+  <div class="comparison">
+    <div>
+      {{ heading("hla") }}
+      <p>Verified two-field alleles among all input rows · <b>{{ ratio(h.valid_rows, h.input_rows) }}</b>.
+      Each verified row contributes once, even if other fields are invalid.</p>
+    </div>
+    {{ chart("hla_distribution", "Top verified two-field alleles and remaining alleles") }}
+  </div>
   <p>Share of verified rows by locus</p>
   {% if h.valid_rows %}
-  <div class="scroll"><table><tr><th>HLA-A</th><th>HLA-B</th><th>HLA-C</th></tr>
+  <div class="scroll"><table><thead><tr><th>HLA-A</th><th>HLA-B</th><th>HLA-C</th></tr></thead>
   <tr>{% for count in h.loci.counts.values() %}<td>{{ ratio(count, h.valid_rows) }}</td>{% endfor %}</tr></table></div>
   {% else %}<p>No available data</p>{% endif %}
   {{ distribution("Ineligible HLA by reason", h.invalid_reasons, h.input_rows, "Reason") }}
 </section>
 <section id="flow">
-  <h2><span>04</span>Positive eligibility</h2>
+  {{ heading("flow") }}
   <p>Eligible positive triplets per input row · <b>{{ ratio(flow.positive_triplets, flow.input_rows) }}</b>.
   Eligible rows with the same normalized CDR3β, epitope and two-field HLA contribute one triplet.</p>
   {{ chart("cleaning_flow", "User rows remaining after each positive eligibility rule") }}
@@ -143,7 +180,7 @@ and printed reports always show all splits.</p>
   Multi-target exclusions use comparable positive evidence from {{ "the user and all reference files" if build else "the user table" }}.
   Label conflicts use the complete user table before these steps.</p>
   <div class="scroll"><table>
-    <tr><th>Exclusion</th><th>First exclusions</th><th>Remaining</th><th>All hits</th></tr>
+    <thead><tr><th>Exclusion</th><th>First exclusions</th><th>Remaining</th><th>All hits</th></tr></thead>
     {% for step in flow.steps %}
     <tr id="exclude-{{ step.step }}"><td>{{ steps[step.step] }}</td><td>{{ "{:,}".format(step.excluded) }}</td>
         <td>{{ "{:,}".format(step.remaining) }}</td><td>{{ "{:,}".format(step.all_hits) }}</td></tr>
@@ -151,19 +188,24 @@ and printed reports always show all splits.</p>
   </table></div>
   {{ distribution("All positive exclusion codes", flow.reason_counts, flow.input_rows, "Reason") }}
   <p><b>Eligible donor rows · {{ ratio(flow.donor_rows, flow.input_rows) }}</b> after donor triplet deduplication.
-  These rows provide {{ "{:,}".format(flow.distinct_donors) }} distinct normalized receptors.
+  <b>Distinct donors · {{ "{:,}".format(flow.distinct_donors) }}</b> normalized CDR3β sequences among those rows.
   Donors can have a different original peptide length or lack a verified target HLA. Eligibility does not imply use.</p>
 </section>
 {% if build %}
 {% set summary = s.split_summary %}
+{{ part("splits") }}
 <section id="splits">
-  <h2><span>05</span>Split sizes</h2>
-  <p>The three CSVs contain <b>{{ "{:,}".format(summary.total_positives) }} positive triplets</b>.
-  Each bar shows one split’s share of that total. Each positive has one generated presumed negative
-  with the same epitope and HLA. The paired ratio does not estimate binding prevalence.</p>
-  {{ chart("split_summary", "Actual and target shares of all positives, exported rows and distinct values") }}
+  <div class="comparison">
+    <div>
+      {{ heading("splits") }}
+      <p>The three CSVs contain <b>{{ "{:,}".format(summary.total_positives) }} positive triplets</b>.
+      Each bar shows one split’s share of that total. Each positive has one generated presumed negative
+      with the same epitope and HLA. The paired ratio does not estimate binding prevalence.</p>
+    </div>
+    {{ chart("split_summary", "Actual and target shares of all positives, exported rows and distinct values") }}
+  </div>
   <div class="scroll"><table>
-    <tr><th>Split</th><th>Positives / all positives</th><th>Target</th><th>Presumed negatives</th><th>Total rows</th></tr>
+    <thead><tr><th>Split</th><th>Positives / all positives</th><th>Target</th><th>Presumed negatives</th><th>Total rows</th></tr></thead>
     {% for name, group in summary.splits.items() %}
     <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ ratio(group.positives, summary.total_positives) }}</td>
       <td>{{ "{:.2%}".format(group.target_share) }}</td><td>{{ "{:,}".format(group.presumed_negatives) }}</td>
@@ -177,7 +219,7 @@ and printed reports always show all splits.</p>
     <p>Each column counts distinct values separately within a split across both labels.
     The isolation checks also cover unused donors, which these CSV counts omit.</p>
     <table>
-      <tr><th>Split</th><th>CDR3β</th><th>Epitope</th><th>Two-field HLA</th></tr>
+      <thead><tr><th>Split</th><th>CDR3β</th><th>Epitope</th><th>Two-field HLA</th></tr></thead>
       {% for name, group in summary.splits.items() %}
       <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(group.distinct_cdr3b) }}</td>
         <td>{{ "{:,}".format(group.distinct_epitopes) }}</td><td>{{ "{:,}".format(group.distinct_hla) }}</td></tr>
@@ -186,7 +228,7 @@ and printed reports always show all splits.</p>
   </details>
 </section>
 <section id="abundance">
-  <h2><span>06</span>Epitope abundance</h2>
+  {{ heading("abundance") }}
   <p>Each positive triplet contributes once to its normalized epitope across all HLA alleles.
   Each point shows the fraction of that split’s distinct epitopes with the indicated positive count.</p>
   {{ chart("epitope_abundance", "Distribution of positive triplets per epitope in each split") }}
@@ -194,7 +236,7 @@ and printed reports always show all splits.</p>
   Top 10 includes all epitopes when fewer than ten occur. Singletons have one positive and are counted
   as a share of distinct epitopes.</p>
   <div class="scroll"><table>
-    <tr><th>Split</th><th>Top 1 / positives</th><th>Top 10 / positives</th><th>Singletons / epitopes</th></tr>
+    <thead><tr><th>Split</th><th>Top 1 / positives</th><th>Top 10 / positives</th><th>Singletons / epitopes</th></tr></thead>
     {% for name, group in s.epitope_abundance.items() %}
     <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td>
       {% for metric in [group.top_1, group.top_10, group.singletons] %}
@@ -212,7 +254,7 @@ and printed reports always show all splits.</p>
   {% for name, group in s.epitope_abundance.items() %}
   <details data-split="{{ name }}"><summary>{{ split_labels[name] }} · {{ "{:,}".format(group.distinct_epitopes) }} distinct epitopes</summary>
     <table>
-      <tr><th>Positives per epitope</th><th>Distinct epitopes / split epitopes</th></tr>
+      <thead><tr><th>Positives per epitope</th><th>Distinct epitopes / split epitopes</th></tr></thead>
       {% for n, count in group.distribution.items() %}
       <tr><td>{{ "{:,}".format(n | int) }}</td><td>{{ ratio(count, group.distinct_epitopes) }}</td></tr>
       {% else %}<tr><td colspan="2">No available data</td></tr>{% endfor %}
@@ -226,7 +268,7 @@ and printed reports always show all splits.</p>
   {% if key in split_labels %}{{ split_labels[key] }}{% else %}{{ key.replace("_", " ") | capitalize }} · {{ overlap.references[key].filename }}{% endif %}
 {%- endmacro %}
 <section id="overlap">
-  <h2><span>07</span>Sequence overlap</h2>
+  {{ heading("overlap") }}
   <p>Each diagonal counts distinct sequences in one source. Other cells count distinct sequences
   shared by two sources. Training shares
   <b>{{ "{:,}".format(overlap.epitope.intersection.train.internal_test) }}</b> epitopes with internal testing
@@ -237,7 +279,7 @@ and printed reports always show all splits.</p>
   including negative and unlabelled rows and lengths outside the task range.
   Each field is normalized and deduplicated separately.</p>
   <div class="scroll"><table>
-    <tr><th>Reference</th><th>Non-comparable CDR3β / rows</th><th>Non-comparable epitope / rows</th></tr>
+    <thead><tr><th>Reference</th><th>Non-comparable CDR3β / rows</th><th>Non-comparable epitope / rows</th></tr></thead>
     {% for key, file in overlap.references.items() %}
     <tr><td>{{ source(key) }}</td><td>{{ ratio(file.non_comparable.cdr3b, file.rows) }}</td>
       <td>{{ ratio(file.non_comparable.epitope, file.rows) }}</td></tr>
@@ -265,7 +307,7 @@ and printed reports always show all splits.</p>
   </details>
 </section>
 <section id="distance">
-  <h2><span>08</span>Nearest edit distance</h2>
+  {{ heading("distance") }}
   <p>Each distinct test sequence contributes once per target, even when several sequences tie
   for the closest match. Each insertion, deletion or substitution costs one edit.
   The denominator <i>n</i> counts queries with a comparable target in that direction.</p>
@@ -294,7 +336,7 @@ and printed reports always show all splits.</p>
 {% macro donor_table(title, prefix, groups, category, unit) %}
 <details><summary>{{ title }}</summary>
   <table>
-    <tr><th>Split</th><th>{{ category }}</th><th>{{ unit }}</th></tr>
+    <thead><tr><th>Split</th><th>{{ category }}</th><th>{{ unit }}</th></tr></thead>
     {% for name, group in groups.items() %}
     {% set hist = group.distribution if prefix == "uses" else group %}
     {% for k, count in hist.counts.items() %}
@@ -305,8 +347,9 @@ and printed reports always show all splits.</p>
   </table>
 </details>
 {% endmacro %}
+{{ part("donors") }}
 <section id="donors">
-  <h2><span>09</span>Donor tiers</h2>
+  {{ heading("donors") }}
   <p>User negatives help detect conflicting labels. Every exported <code>Label=0</code> row is a
   presumed negative generated by pairing a donor from the same split with the positive’s epitope
   and two-field HLA. Each pairing counts once, so a donor can contribute to different tiers.</p>
@@ -318,10 +361,10 @@ and printed reports always show all splits.</p>
   The ranking uses all positive evidence for each receptor from the user and references,
   even when the peptide is missing or invalid.</p>
   {{ donor_table("Tier counts by split", "tier", s.donor_distribution, "Tier", "Rows / presumed negatives") }}
-  <h3>Independent checks on the staged CSVs</h3>
+  <h4>Independent checks on the staged CSVs</h4>
   <div class="scroll"><table>
-    <tr><th>Split</th><th>Pairs</th><th>1:1 per pMHC</th><th>Known positives excluded</th>
-      <th>Donors isolated across splits</th><th>Donors isolated from references</th></tr>
+    <thead><tr><th>Split</th><th>Pairs</th><th>1:1 per pMHC</th><th>Known positives excluded</th>
+      <th>Donors isolated across splits</th><th>Donors isolated from references</th></tr></thead>
     {% for name, checks in s.donor_checks.items() %}
     <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(checks.checked_pairs) }}</td>
       {%- for key in ["pmhc_balance", "known_positive_exclusion_across_hla", "cross_split_isolation_including_unused", "reference_isolation_including_unused"] -%}
@@ -337,13 +380,13 @@ and printed reports always show all splits.</p>
   <p class="note">Neither the donor tier nor 1:1 pairing establishes biological nonbinding or estimates binding prevalence.</p>
 </section>
 <section id="reuse">
-  <h2><span>10</span>Donor reuse</h2>
+  {{ heading("reuse") }}
   <p>Each distinct CDR3β in the split’s presumed negatives contributes once to the use distribution.
   The denominator excludes unused candidates. A donor can serve different epitope–HLA targets
   within its split. Reusing a donor across splits would violate isolation.</p>
   {{ chart("donor_reuse", "Uses per distinct donor and overlap with the same split’s positives") }}
   <div class="scroll"><table>
-    <tr><th>Split</th><th>Distinct donors used</th><th>Maximum uses</th><th>Also positive / donors used</th></tr>
+    <thead><tr><th>Split</th><th>Distinct donors used</th><th>Maximum uses</th><th>Also positive / donors used</th></tr></thead>
     {% for name, group in s.donor_reuse.items() %}
     <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ "{:,}".format(group.distinct_donors) }}</td>
       <td>{{ "{:,}".format(group.max_uses) if group.max_uses else "No available data" }}</td>
@@ -356,7 +399,7 @@ and printed reports always show all splits.</p>
   {{ donor_table("Uses per donor by split", "uses", s.donor_reuse, "Uses", "Distinct donors / donors used") }}
 </section>
 <section id="lengths">
-  <h2><span>11</span>CDR3β length by label</h2>
+  {{ heading("lengths") }}
   <p>Each row in the checked CSVs contributes once. Percentages use the row count for the
   same split and label. Repeated donors therefore carry more weight than donors used once.</p>
   {{ chart("positive_negative_cdr3_length", "CDR3β length counts and percentages within each split and label") }}
@@ -367,7 +410,7 @@ and printed reports always show all splits.</p>
   a model used length to predict the label.</p>
   <details><summary>Observed lengths by split and label</summary>
     <table>
-      <tr><th>Split</th><th>Label</th><th>Length (aa)</th><th>Rows / rows with this label</th></tr>
+      <thead><tr><th>Split</th><th>Label</th><th>Length (aa)</th><th>Rows / rows with this label</th></tr></thead>
       {% for name, group in s.positive_negative_cdr3_length.items() %}
       {% for key, hist in group.items() %}
       {% for k, count in hist.counts.items() %}
@@ -379,11 +422,12 @@ and printed reports always show all splits.</p>
     </table>
   </details>
 </section>
+{{ part("cdr3_umap") }}
 {% for field, name, label in [("cdr3b", "cdr3_umap", "CDR3β"), ("epitope", "epitope_umap", "Epitope")] %}
 {% set u = s.umap[field] %}
 {% set params = u.parameters %}
 <section id="{{ name }}">
-  <h2><span>{{ 11 + loop.index }}</span>{{ label }} UMAP</h2>
+  {{ heading(name) }}
   {% if field == "cdr3b" %}
   <p>Each receptor contributes its overlapping 2-mer frequencies across 400 possible pairs.
   This representation loses global order. Different sequences can have identical frequencies
@@ -411,7 +455,7 @@ and printed reports always show all splits.</p>
     random seed {{ params.random_state }} · {{ params.n_jobs }} worker</p>
     {% endif %}
     <table>
-      <tr><th>Coverage</th><th>Sequences / distinct union</th></tr>
+      <thead><tr><th>Coverage</th><th>Sequences / distinct union</th></tr></thead>
       <tr><td>Fitted</td><td>{{ ratio(u.fitted, u.union_size) }}</td></tr>
       <tr><td>Overview points</td><td>{{ ratio(u.overview_points, u.union_size) }}</td></tr>
       {% for split, size in u.split_sizes.items() %}
@@ -427,4 +471,5 @@ and printed reports always show all splits.</p>
 <footer>TCRkit {{ s.version }} · IPD-IMGT/HLA {{ s.hla_release }} · {{ "Checked CSV export" if build else "User input only" }}</footer>
 </main>
 <script type="module">{% include "report.js" %}</script>
+</body>
 </html>

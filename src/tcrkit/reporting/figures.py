@@ -14,15 +14,21 @@ from matplotlib.ticker import MaxNLocator
 
 from tcrkit.reporting.embeddings import Projection
 
-INK = "#19354a"
-MUTED = "#526b80"
-TEAL = "#08786f"
-BLUE = "#6585af"
+# A nine-unit canvas spans 183 mm.
+WIDTH = 183 / 25.4
+UNIT = WIDTH / 9
+DETAIL_SIZE = 7.2
+INK = "#14273b"
+MUTED = "#405668"
+DARK_BLUE = "#155273"
+LIGHT_BLUE = "#88b7d4"
+SPLIT_COLORS = {"train": "#4477aa", "internal_test": "#228b83", "external_test": "#aa6699"}
+LABEL_COLORS = {"positive": "#12658b", "presumed_negative": "#ca5a29"}
 GRID = "#e6edf1"
 EMPTY = "No available data"
 SPLIT_LABELS = {"train": "Train", "internal_test": "Internal", "external_test": "External"}
 FIELDS = {"cdr3b": "CDR3β", "epitope": "Epitope"}
-HEAT = LinearSegmentedColormap.from_list("share", ["#f1f5f7", "#93d5cb", TEAL])
+HEAT = LinearSegmentedColormap.from_list("share", ["#f2f6f8", "#81bed0", DARK_BLUE])
 STEPS = {
     "label": "Non-positive label",
     "cdr3_invalid": "Invalid CDR3β",
@@ -43,13 +49,17 @@ def ratio(count: int, total: int) -> str:
     return f"{count:,} / {total:,} ({count / total:.2%})"
 
 
+def _canvas(height: float, width: float = 9) -> Figure:
+    return Figure(figsize=(width * UNIT, height * UNIT))
+
+
 def _figure(title: str, caption: str, count: int, total: int, height: float) -> Figure:
-    fig = Figure(figsize=(9, height))
-    fig.text(.03, 1 - .32 / height, title, fontsize=14, weight="bold")
+    fig = _canvas(height)
+    fig.text(.03, 1 - .32 / height, title, fontsize=11, weight="bold")
     fig.text(.03, 1 - .58 / height, caption, color=MUTED)
     if total:
         fig.text(.97, 1 - .32 / height, ratio(count, total), ha="right",
-                 color=TEAL, fontsize=13, weight="bold")
+                 color=DARK_BLUE, fontsize=10, weight="bold")
     else:
         fig.text(.5, .38, EMPTY, ha="center", color=MUTED)
     return fig
@@ -60,12 +70,12 @@ def _lengths(stats: dict, *, receptor: bool) -> Figure:
         low, high = stats["task_range"]
         title = f"CDR3β length  ·  {low}–{high} aa after padding"
         caption = "Valid user rows by length before and after padding. Shading marks the target range."
-        series = [("Before", stats["before"], BLUE), ("After", stats["after"], TEAL)]
+        series = [("Before", stats["before"], LIGHT_BLUE), ("After", stats["after"], DARK_BLUE)]
     else:
         low = high = stats["task_length"]
         title = f"Epitope length  ·  {low}-mers"
         caption = "Valid user rows by peptide length before filtering. Shading marks the target length."
-        series = [("Input", stats["counts"], BLUE)]
+        series = [("Input", stats["counts"], LIGHT_BLUE)]
     fig = _figure(title, caption, stats["in_range"], stats["valid_rows"], 3.6)
     if not stats["valid_rows"]:
         return fig
@@ -79,7 +89,7 @@ def _lengths(stats: dict, *, receptor: bool) -> Figure:
     ax.yaxis.set_major_formatter("{x:,.0f}")
     for i, length in enumerate(lengths):
         if low <= length <= high:
-            ax.axvspan(i - .48, i + .48, color="#def3eb", zorder=0)
+            ax.axvspan(i - .48, i + .48, color="#edf4f9", linewidth=0, zorder=0)
     for j, (label, counts, color) in enumerate(series):
         values = [counts.get(str(k), 0) for k in lengths]
         bars = ax.bar([i + (j - .5) * .35 if receptor else i for i in range(len(lengths))],
@@ -87,11 +97,11 @@ def _lengths(stats: dict, *, receptor: bool) -> Figure:
         if not receptor:
             for bar, k in zip(bars, lengths, strict=True):
                 if k == low:
-                    bar.set_color(TEAL)
+                    bar.set_color(DARK_BLUE)
         if len(lengths) * len(series) <= 10:
-            ax.bar_label(bars, labels=[f"{v:,}" if v else "" for v in values], padding=3, fontsize=9)
+            ax.bar_label(bars, labels=[f"{v:,}" if v else "" for v in values], padding=3, fontsize=DETAIL_SIZE)
     if receptor:
-        ax.legend(loc="lower right", bbox_to_anchor=(1, 1), ncol=2, frameon=False, fontsize=9)
+        ax.legend(loc="lower right", bbox_to_anchor=(1, 1), ncol=2, frameon=False, fontsize=DETAIL_SIZE)
     stride = (len(lengths) + 15) // 16
     ticks = [i for i, k in enumerate(lengths) if i % stride == 0 or k in (low, high)]
     ax.set_xticks(ticks, [str(lengths[i]) for i in ticks])
@@ -103,13 +113,13 @@ def _lengths(stats: dict, *, receptor: bool) -> Figure:
 
 def _rows(fig: Figure, rows: list[tuple[str, int, str]], total: int) -> None:
     """A common scale from zero to the stated denominator for every row."""
-    height = fig.get_figheight()
+    height = fig.get_figheight() / UNIT
     ax = fig.add_axes([.30, .16 / height, .40, 1 - .92 / height])
     ax.set_axis_off()
     ax.set_xlim(0, total)
     ax.set_ylim(len(rows) - .5, -.5)
     ax.barh(range(len(rows)), [total] * len(rows), height=.56, color=GRID)
-    ax.barh(range(len(rows)), [n for _, n, _ in rows], height=.56, color=TEAL)
+    ax.barh(range(len(rows)), [n for _, n, _ in rows], height=.56, color=DARK_BLUE)
     for i, (label, _, detail) in enumerate(rows):
         ax.text(-.675, i, label, va="center", transform=ax.get_yaxis_transform())
         ax.text(1.675, i, detail, va="center", ha="right", transform=ax.get_yaxis_transform())
@@ -144,8 +154,8 @@ def _flow(stats: dict) -> Figure:
 
 def _split_summary(stats: dict) -> Figure:
     total = stats["total_positives"]
-    fig = Figure(figsize=(9, 4))
-    fig.text(.03, .91, "Positive triplets by split", fontsize=14, weight="bold")
+    fig = _canvas(4)
+    fig.text(.03, .91, "Positive triplets by split", fontsize=11, weight="bold")
     fig.text(.03, .84, "Bars show positive shares. Vertical marks show targets.",
              color=MUTED)
     fig.text(.84, .84, "Actual / total", ha="right", color=MUTED)
@@ -164,21 +174,21 @@ def _split_summary(stats: dict) -> Figure:
     for i, (name, split) in enumerate(stats["splits"].items()):
         target = split["target_share"]
         ax.barh(i, 1, height=.48, color=GRID)
-        ax.barh(i, split["positive_share"] or 0, height=.48, color=TEAL)
-        ax.vlines(target, i - .34, i + .34, color=INK, linewidth=2)
-        ax.text(-.32, i, SPLIT_LABELS[name], va="center")
+        ax.barh(i, split["positive_share"] or 0, height=.48, color=SPLIT_COLORS[name])
+        ax.vlines(target, i - .34, i + .34, color=INK, linewidth=1.2)
+        ax.text(-.32, i, SPLIT_LABELS[name], va="center", color=SPLIT_COLORS[name], weight="bold")
         ax.text(1.56, i, ratio(split["positives"], total), va="center", ha="right")
         ax.text(1.87, i, f"{target:.2%}", va="center", ha="right", color=MUTED)
         y = .23 - .085 * i
-        fig.text(.03, y, SPLIT_LABELS[name])
+        fig.text(.03, y, SPLIT_LABELS[name], color=SPLIT_COLORS[name], weight="bold")
         for j, (_, key) in enumerate(columns):
             fig.text(.28 + .137 * j, y, f"{split[key]:,}", ha="right")
     return fig
 
 
 def _abundance(stats: dict) -> Figure:
-    fig = Figure(figsize=(9, 4.9))
-    fig.text(.03, .93, "Epitope abundance across HLA alleles", fontsize=14, weight="bold")
+    fig = _canvas(4.9)
+    fig.text(.03, .93, "Epitope abundance across HLA alleles", fontsize=11, weight="bold")
     maximum = max((int(k) for group in stats.values() for k in group["distribution"]), default=1)
     # A common x scale keeps the panels comparable even with a long tail.
     log_scale = maximum > 20
@@ -186,7 +196,8 @@ def _abundance(stats: dict) -> Figure:
              color=MUTED)
     for i, (name, group) in enumerate(stats.items()):
         left = .085 + .32 * i
-        fig.text(left + .11, .77, SPLIT_LABELS[name], ha="center", weight="bold")
+        fig.text(left + .11, .77, SPLIT_LABELS[name], ha="center",
+                 color=SPLIT_COLORS[name], weight="bold")
         ax = fig.add_axes([left, .41, .22, .30])
         ax.set_axisbelow(True)
         ax.grid(axis="y", color=GRID)
@@ -197,7 +208,7 @@ def _abundance(stats: dict) -> Figure:
             ax.set_xlim(.8, maximum * 1.25)
             ticks = [10**j for j in range(len(str(maximum)))]
             ax.set_xticks(ticks, [str(k) if k < 1000 else f"{k // 1000}k" for k in ticks],
-                           fontsize=9)
+                           fontsize=DETAIL_SIZE)
             ax.minorticks_off()
         else:
             ax.set_xlim(.5, maximum + .5)
@@ -206,8 +217,8 @@ def _abundance(stats: dict) -> Figure:
         if total:
             x = [int(k) for k in group["distribution"]]
             y = [n / total for n in group["distribution"].values()]
-            ax.vlines(x, 0, y, color=BLUE, linewidth=2)
-            ax.scatter(x, y, s=22, color=TEAL, clip_on=False, zorder=3)
+            ax.vlines(x, 0, y, color=SPLIT_COLORS[name], linewidth=1.2)
+            ax.scatter(x, y, s=14, color=SPLIT_COLORS[name], clip_on=False, zorder=3)
         else:
             ax.text(.5, .5, EMPTY, transform=ax.transAxes, ha="center")
     xlabel = "Positive triplets per epitope" + (" (log scale)" if log_scale else "")
@@ -215,11 +226,11 @@ def _abundance(stats: dict) -> Figure:
     for j, (title, key) in enumerate([("Top 1", "top_1"), ("Top 10", "top_10"),
                                       ("Singletons", "singletons")]):
         y = .21 - .08 * j
-        fig.text(.025, y, title, color=MUTED, fontsize=9)
+        fig.text(.025, y, title, color=MUTED, fontsize=DETAIL_SIZE)
         for i, group in enumerate(stats.values()):
             metric = group[key]
             fig.text(.32 + .32 * i, y, ratio(metric["count"], metric["denominator"]),
-                     ha="right", fontsize=9)
+                     ha="right", fontsize=DETAIL_SIZE)
     return fig
 
 
@@ -230,20 +241,20 @@ def _sequence_figure(title, caption, references, width, body_height):
         labels[key] = f"Ref {i}"
         legend.extend(wrap(f"Ref {i} · {file['filename']}", width=80))
     height = body_height + .23 * len(legend) + .15
-    fig = Figure(figsize=(width, height))
-    fig.text(.03, 1 - .32 / height, title, weight="bold", fontsize=14)
+    fig = _canvas(height, width)
+    fig.text(.03, 1 - .32 / height, title, fontsize=11, weight="bold")
     fig.text(.03, 1 - .58 / height, caption, color=MUTED)
     for i, line in enumerate(legend):
         fig.text(.03, 1 - (body_height + .23 * (i + 1)) / height, line,
-                 color=MUTED, fontsize=9, parse_math=False)
+                 color=MUTED, fontsize=DETAIL_SIZE, parse_math=False)
     return fig, labels
 
 
 def _cell(ax, x, y, value, text, key):
     ax.add_patch(Rectangle((x - .5, y - .5), 1, 1, facecolor=HEAT(float(value)),
-                           edgecolor="white", linewidth=1.5))
-    ax.text(x, y, text, ha="center", va="center", fontsize=9,
-            color="white" if value > .75 else INK, gid=key)
+                           edgecolor="white", linewidth=.8))
+    ax.text(x, y, text, ha="center", va="center", fontsize=DETAIL_SIZE,
+            color="white" if value > .70 else INK, gid=key)
 
 
 def _sequence_overlap(stats: dict) -> Figure:
@@ -252,7 +263,7 @@ def _sequence_overlap(stats: dict) -> Figure:
     fig, labels = _sequence_figure(
         "Shared sequences", "Distinct matches. Diagonals show set sizes. Shading uses a log scale per panel.",
         stats["references"], width, 1.5 + .44 * size)
-    height = fig.get_figheight()
+    height = fig.get_figheight() / UNIT
     for i, (field, title) in enumerate(FIELDS.items()):
         matrix = stats[field]["intersection"]
         peak = max(matrix[k][k] for k in matrix) or 1
@@ -261,9 +272,12 @@ def _sequence_overlap(stats: dict) -> Figure:
                            .5 - 1.12 / width, .44 * size / height])
         ax.set_xlim(-.5, size - .5)
         ax.set_ylim(size - .5, -.5)
-        ax.set_xticks(range(size), labels.values(), fontsize=9)
+        ax.set_xticks(range(size), labels.values(), fontsize=DETAIL_SIZE)
         ax.xaxis.tick_top()
-        ax.set_yticks(range(size), labels.values(), fontsize=9)
+        ax.set_yticks(range(size), labels.values(), fontsize=DETAIL_SIZE)
+        for ticks in (ax.get_xticklabels(), ax.get_yticklabels()):
+            for tick, key in zip(ticks, labels, strict=True):
+                tick.set_color(SPLIT_COLORS.get(key, MUTED))
         ax.set_title(title, weight="bold", pad=10, color=INK)
         for y, left_key in enumerate(matrix):
             for x, right_key in enumerate(matrix):
@@ -284,10 +298,10 @@ def _nearest_distance(stats: dict, references: dict) -> Figure:
         "Nearest Levenshtein distance",
         "Each cell shows the count and share of distinct queries at that minimum edit distance.",
         references, width, .75 + 2 * panel)
-    height = fig.get_figheight()
+    height = fig.get_figheight() / UNIT
     for i, (field, title) in enumerate(FIELDS.items()):
         top = .75 + i * panel
-        fig.text(.03, 1 - (top + .15) / height, title, weight="bold", fontsize=12)
+        fig.text(.03, 1 - (top + .15) / height, title, fontsize=9, weight="bold")
         fig.text(.03, 1 - (top + .43) / height, "Query → Target", color=MUTED)
         fig.text(2.38 / width, 1 - (top + .43) / height, "n", ha="right", color=MUTED)
         ax = fig.add_axes([2.5 / width, 1 - (top + .54 + .49 * rows) / height,
@@ -330,8 +344,8 @@ def _donor_shares(stats: dict, *, reuse: bool) -> Figure:
         prefix = "tier"
     bins = sorted({int(k) for group in groups.values() for k in group["counts"]})
     height = 1.3 + .42 * len(bins) + (.85 if reuse else 0)
-    fig = Figure(figsize=(9, height))
-    fig.text(.03, 1 - .32 / height, title, weight="bold", fontsize=14)
+    fig = _canvas(height)
+    fig.text(.03, 1 - .32 / height, title, fontsize=11, weight="bold")
     fig.text(.03, 1 - .58 / height, caption, color=MUTED)
     ax = fig.add_axes([.205, 1 - (1.1 + .42 * len(bins)) / height, .77, .42 * len(bins) / height])
     ax.set_xlim(-.5, 2.5)
@@ -342,7 +356,8 @@ def _donor_shares(stats: dict, *, reuse: bool) -> Figure:
         ax.text(-1.18, y, label, va="center")
     for x, (name, hist) in enumerate(groups.items()):
         center = .205 + (x + .5) * .77 / 3
-        fig.text(center, 1 - .95 / height, SPLIT_LABELS[name], ha="center", weight="bold")
+        fig.text(center, 1 - .95 / height, SPLIT_LABELS[name], ha="center",
+                 color=SPLIT_COLORS[name], weight="bold")
         total = hist["denominator"]
         for y, k in enumerate(bins):
             count = hist["counts"].get(str(k), 0)
@@ -354,7 +369,7 @@ def _donor_shares(stats: dict, *, reuse: bool) -> Figure:
             fig.text(center, .61 / height, f"{maximum:,}" if maximum else EMPTY,
                      ha="center", gid=f"max-{name}")
             fig.text(center, .26 / height, ratio(overlap["count"], total),
-                     ha="center", gid=f"overlap-{name}", fontsize=9)
+                     ha="center", gid=f"overlap-{name}", fontsize=DETAIL_SIZE)
     if reuse:
         fig.text(.03, .61 / height, "Maximum uses", color=MUTED)
         fig.text(.03, .26 / height, "Also positive", color=MUTED)
@@ -364,10 +379,10 @@ def _donor_shares(stats: dict, *, reuse: bool) -> Figure:
 def _label_lengths(stats: dict, task_range: list[int]) -> Figure:
     low, high = task_range
     lengths = range(low, high + 1)
-    left, cell_width = 3.2, .71
+    left, cell_width = 2.7, .55
     width = left + cell_width * len(lengths) + .25
-    fig = Figure(figsize=(width, 4.6))
-    fig.text(.03, .92, "CDR3β length by label", fontsize=14, weight="bold")
+    fig = _canvas(4.6, width)
+    fig.text(.03, .92, "CDR3β length by label", fontsize=11, weight="bold")
     fig.text(.03, .85, "Counts and shares by length (aa) within each split and label. Repeat uses count each time.",
              color=MUTED)
     fig.text((left - .12) / width, .75, "Rows", ha="right", color=MUTED)
@@ -379,15 +394,16 @@ def _label_lengths(stats: dict, task_range: list[int]) -> Figure:
     ax.set_yticks([])
     # Keep the label and total columns separate even for large CSVs.
     x_split = -.5 - (left - .32) / cell_width
-    x_label = -.5 - (left - 1.24) / cell_width
+    x_label = -.5 - (left - 1.06) / cell_width
     for i, (name, group) in enumerate(stats.items()):
         for j, (key, label) in enumerate([("positive", "Positive"), ("presumed_negative", "Presumed neg.")]):
             hist = group[key]
             n = hist["denominator"]
             y = 2.2 * i + j
-            ax.text(x_label, y, label, va="center", color=MUTED, fontsize=9)
+            ax.text(x_label, y, label, va="center", color=LABEL_COLORS[key], fontsize=7)
             if not j:
-                ax.text(x_split, y + .5, SPLIT_LABELS[name], va="center", weight="bold")
+                ax.text(x_split, y + .5, SPLIT_LABELS[name], va="center", weight="bold",
+                        color=SPLIT_COLORS[name])
             ax.text(-.5 - .12 / cell_width, y, f"{n:,}", va="center", ha="right",
                     gid=f"{key}-{name}-total")
             if n:
@@ -404,28 +420,28 @@ def umap_figure(field: str, projection: Projection) -> Figure:
     info, xy = projection.summary, projection.coordinates
     title = f"{FIELDS[field]} UMAP"
     if xy is None:
-        fig = Figure(figsize=(9, 1.45))
-        fig.text(.03, .65, title, weight="bold", fontsize=14)
+        fig = _canvas(1.45)
+        fig.text(.03, .65, title, fontsize=11, weight="bold")
         fig.text(.03, .32, info["reason"], color=MUTED)
         return fig
 
     n = len(xy)
-    fig = Figure(figsize=(9, 7.5))
-    fig.text(.03, .95, title, weight="bold", fontsize=14)
-    fig.text(.97, .95, f"{n:,} distinct sequences", ha="right", color=TEAL, weight="bold")
+    fig = _canvas(7.5)
+    fig.text(.03, .95, title, fontsize=11, weight="bold")
+    fig.text(.97, .95, f"{n:,} distinct sequences", ha="right", color=DARK_BLUE, weight="bold")
     fig.text(.03, .915, "Each point represents one exported sequence. Grey points belong to other splits.",
              color=MUTED)
     axes = fig.subplots(2, 2, sharex=True, sharey=True).ravel()
     fig.subplots_adjust(left=.08, right=.97, bottom=.09, top=.79, hspace=.3, wspace=.12)
-    fig.supxlabel("UMAP 1", fontsize=10, color=MUTED)
-    fig.supylabel("UMAP 2", fontsize=10, color=MUTED)
+    fig.supxlabel("UMAP 1", fontsize=8, color=MUTED)
+    fig.supylabel("UMAP 2", fontsize=8, color=MUTED)
     # Adjust marker area for crowded panels without thinning the data.
     scale = max(.18, min(2.5, (1000 / n) ** .5))
     styles = {
-        "train": (BLUE, "o", 9, .68),
-        "internal_test": (TEAL, "^", 23, .85),
-        "external_test": ("#c25321", "s", 25, .9),
-        "shared": ("#743c92", "D", 30, .95),
+        "train": (SPLIT_COLORS["train"], "o", 9, .68),
+        "internal_test": (SPLIT_COLORS["internal_test"], "^", 23, .85),
+        "external_test": (SPLIT_COLORS["external_test"], "s", 25, .9),
+        "shared": ("#323a45", "D", 30, .95),
         "background": ("#b7c5cf", "o", 7, .55),
     }
     labels = dict(SPLIT_LABELS)
@@ -447,12 +463,12 @@ def umap_figure(field: str, projection: Projection) -> Figure:
         layer(axes[0], "overview", name, mask & ~projection.shared)
     layer(axes[0], "overview", "shared", projection.shared)
     for ax, (name, mask) in zip(axes[1:], projection.members.items(), strict=True):
-        ax.set_title(f"{SPLIT_LABELS[name]}  ·  {ratio(info['split_sizes'][name], n)}")
+        ax.set_title(f"{SPLIT_LABELS[name]}  ·  {ratio(info['split_sizes'][name], n)}",
+                     color=SPLIT_COLORS[name])
         layer(ax, name, "background", ~mask)
         layer(ax, name, name, mask)
     for ax in axes:
-        ax.set_facecolor("#f6f9fb")
-        ax.tick_params(labelsize=8)
+        ax.tick_params(labelsize=6.5)
         ax.margins(.07)
     return fig
 
@@ -480,7 +496,13 @@ def _views(summary: dict, projections: dict[str, Projection] | None) -> Iterator
 
 def draw_figures(summary: dict, projections: dict[str, Projection] | None) -> Iterator[tuple[str, bytes]]:
     """Render selectable text without pyplot, a display server or a global backend switch."""
-    with rc_context({"svg.fonttype": "none", "svg.hashsalt": "tcrkit", "font.size": 10,
+    with rc_context({"svg.fonttype": "none", "svg.hashsalt": "tcrkit", "font.size": 8,
+                     "font.family": "sans-serif", "font.sans-serif": ["Arial", "DejaVu Sans"],
+                     "figure.facecolor": "white", "axes.facecolor": "white",
+                     "savefig.facecolor": "white", "savefig.transparent": False,
+                     "savefig.bbox": None, "grid.linewidth": .48, "lines.linewidth": 1,
+                     "axes.titlesize": 9, "axes.titleweight": "bold", "axes.labelsize": 8,
+                     "xtick.labelsize": 8, "ytick.labelsize": 8, "legend.fontsize": 8,
                      "text.color": INK, "axes.labelcolor": MUTED, "xtick.color": MUTED,
                      "ytick.color": MUTED, "axes.linewidth": 0, "xtick.major.size": 0,
                      "ytick.major.size": 0, "text.usetex": False}):

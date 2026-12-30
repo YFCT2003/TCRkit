@@ -27,7 +27,8 @@ def bars(root, ax, expected, horizontal=False):
     values = [bar.get_width() if horizontal else bar.get_height() for bar in patches]
     np.testing.assert_allclose(values, expected)
     paths = [node for node in root.findall(".//{*}path")
-             if node.get("clip-path") and re.match("fill: #(?:08786f|6585af|e6edf1)", node.get("style", ""))]
+             if node.get("clip-path") and re.match(
+                 "fill: #(?:88b7d4|155273|e6edf1|4477aa|228b83|aa6699)", node.get("style", ""))]
     for path, patch in zip(paths, patches, strict=True):
         xy = patch.get_bbox().get_points()
         points = np.array(re.findall(r"[ML] ([\d.-]+) ([\d.-]+)", path.get("d")), float)
@@ -54,6 +55,7 @@ def input_chart(name, fig, root, labels, s):
         if len(values) <= 10:
             printed = [num(k) for k in values if k]
             match_labels(labels[end-len(printed):end], printed)
+            assert any(line.get_visible() for line in ax.get_ygridlines())
         return
     if name == "hla_distribution":
         h = s["hla"]

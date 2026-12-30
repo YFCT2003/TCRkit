@@ -34,9 +34,18 @@ def check_html(page, sections, s):
     files, flow = s["files"], s["cleaning"]
     user = files[0]
     n = user["rows"]
-    header = page.split("<main>")[1].split("<section")[0]
-    metrics = [n, flow["positive_triplets"], flow["donor_rows"], flow["distinct_donors"]]
-    assert re.findall(r"<b>([\d,]+)</b>", header) == list(map(num, metrics)), "HTML metrics"
+    header = page.split("<main>")[1].split("</header>")[0]
+    metrics = [("cdr3", "Input rows", num(n))]
+    if build:
+        splits = s["split_summary"]["splits"].values()
+        metrics.append(("splits", "Total exported samples", num(sum(g["rows"] for g in splits))))
+        assert sum(g["positives"] for g in splits) == flow["positive_triplets"]
+    metrics.append(("flow", "Eligible positive triplets", num(flow["positive_triplets"])))
+    block = header.split('<div class="metrics">')[1].split("</div>")[0]
+    assert re.findall(r'<a href="#(\w+)">([^<]+)<strong>([\d,]+)</strong></a>', block) == metrics, "HTML metrics"
+    assert block.count("<a ") == len(metrics)
+    assert "Eligible donor rows" not in header and "Distinct donors" not in header
+    assert "Eligible donor rows" in sections["flow"] and "Distinct donors" in sections["flow"]
     names = [f"{'Reference ' + str(i) if i else 'User'} · {f['filename']}" if build else f["filename"]
              for i, f in enumerate(files)]
     mapping = []
@@ -50,10 +59,13 @@ def check_html(page, sections, s):
     assert f"TCRkit {s['version']} · IPD-IMGT/HLA 3.66.0" in page
     if not flow["positive_triplets"]:
         stop = next(k for k in flow["steps"] if not k["remaining"])
+        assert f'href="#exclude-{stop["step"]}"' in header
         assert f"{STEPS[stop['step']]} step removed the last {num(stop['excluded'])} row" in head
     if build:
         assert f"Reference files supplied · {len(files)-1}. Seed · 42." in head and "Independent checks passed" in head
     else:
+        assert "Total exported samples" not in page
+        assert "No splits or presumed negatives were generated" in head
         assert "Leakage checks were not run" in head and "Independent checks passed" not in head
     sp = s["species"]
     if sp["mapped"]:
