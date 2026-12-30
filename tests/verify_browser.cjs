@@ -1,4 +1,4 @@
-// node tests/verify_browser.cjs <wheel check directory> <new artifact directory>
+// node tests/verify_browser.cjs <directory with inspect/ and output/report/> <new artifact directory>
 // Requires an existing Playwright installation and Chrome. Never sends a print job.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -83,33 +83,50 @@ async function check(browser, source, artifacts, build) {
   await page.locator("#cdr3 summary").first().click();
   assert.equal(await page.locator("details[open]").count(), 1);
   if (build) {
+    // An open table hidden by the filter must still be open when All splits returns.
+    await page.locator('#abundance details[data-split="train"] summary').click();
+    await page.locator("#lengths summary").click();
     const unchanged = () => page.locator(".metrics, #overlap, #distance").allTextContents();
     const all = await unchanged();
-    for (const split of ["internal_test", "train", "external_test"]) {
+    for (const split of ["internal_test", "train", "", "external_test"]) {
       await page.selectOption("#split", split);
+      assert.equal(await page.inputValue("#split"), split);
       assert.deepEqual(await page.locator("#splits tr[data-split]:visible").evaluateAll(
-        rows => rows.map(row => row.dataset.split)), [split]);
-      assert.equal(await page.locator("[data-split]:not([hidden])").evaluateAll(
-        (rows, chosen) => rows.every(row => row.dataset.split === chosen), split), true);
+        rows => rows.map(row => row.dataset.split)), split ? [split] : ["train", "internal_test", "external_test"]);
+      assert.ok(await page.locator("[data-split]").evaluateAll(
+        (rows, chosen) => rows.every(row => row.hidden === (!!chosen && row.dataset.split !== chosen)), split));
+      assert.equal(await page.locator("#lengths tbody tr:visible").count(), split ? 11 : 33);
       assert.deepEqual(await unchanged(), all);
       assert.equal(await page.locator("figure:visible").count(), count);
       assert.equal(await page.locator("#overlap [hidden]:not(a), #distance [hidden]:not(a)").count(), 0);
     }
   }
-  for (const link of await page.locator("a[download]").all()) {
+  const links = page.locator("figure a[download]");
+  const names = await links.evaluateAll(items => items.map(a => a.download).sort());
+  assert.equal(names.length, count);
+  assert.deepEqual(names, (await fs.readdir(path.join(source, "figures"))).sort());
+  for (const link of await links.all()) {
     const name = await link.getAttribute("download");
     // Test individual user actions without triggering Chrome's burst limit.
     await new Promise(resolve => setTimeout(resolve, 250));
     await link.evaluate(a => a.scrollIntoView({ block: "center" }));
     const [download] = await Promise.all([page.waitForEvent("download", {timeout: 8000}), link.click()]);
-    const original = path.join(source, "figures", name);
-    assert.equal(download.suggestedFilename(), path.basename(original));
-    assert.deepEqual(await fs.readFile(await download.path()), await fs.readFile(original));
+    const original = await fs.readFile(path.join(source, "figures", name));
+    const embedded = await link.evaluate(a => a.closest("figure").querySelector("img").src);
+    assert.equal(embedded, "data:image/svg+xml;base64," + original.toString("base64"), name);
+    assert.equal(download.suggestedFilename(), name);
+    assert.deepEqual(await fs.readFile(await download.path()), original);
   }
   await page.setViewportSize({ width: 375, height: 780 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.locator(".brand").click();
   await page.screenshot({ path: path.join(artifacts, mode + "-mobile.png") });
+  const readState = () => page.evaluate(() => ({
+    split: document.querySelector("#split")?.value,
+    open: Array.from(document.querySelectorAll("details"), el => el.open),
+    hidden: Array.from(document.querySelectorAll("[data-split]"), el => el.hidden),
+  }));
+  const before = await readState();
   // Check the button independently of the headless browser's print dialog.
   await page.evaluate(() => { window.print = () => { window.printRequested = true; }; });
   await page.click("#print");
@@ -121,12 +138,11 @@ async function check(browser, source, artifacts, build) {
   });
   await page.pdf({ path: path.join(artifacts, mode + ".pdf"), format: "A4" });
   assert.ok(await page.evaluate(() => window.printReady));
-  assert.equal(await page.locator("details[open]").count(), 1);
-  assert.equal(await page.locator("#cdr3 details[open]").count(), 1);
+  assert.deepEqual(await readState(), before);
   if (build) {
-    assert.equal(await page.inputValue("#split"), "external_test");
-    assert.deepEqual(await page.locator("#splits tr[data-split]:visible").evaluateAll(
-      rows => rows.map(row => row.dataset.split)), ["external_test"]);
+    await page.selectOption("#split", "");
+    assert.ok(await page.locator('#abundance details[data-split="train"] table').isVisible());
+    assert.equal(await page.locator("#lengths tbody tr:visible").count(), 33);
   }
   assert.deepEqual(errors, []);
   console.log(mode, count, "offline figures and downloads verified");

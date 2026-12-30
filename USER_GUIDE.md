@@ -314,17 +314,33 @@ tcrkit build examples/user.csv `
 | `inspect` | `runs/quality/` | Four input figures, no dataset CSVs |
 | `build --report` | `runs/reported/report/` | Thirteen figures alongside the three CSVs in the parent directory |
 
-Open `report.html` in a browser. It contains the figures, styles and controls
-and can be copied alone. Use the section links and expand tables for counts.
-**Split tables** filters per-split rows while keeping comparisons and figures
-intact. **Download SVG** saves the same file as in `figures/`. **Print report**
-includes all splits and expands the tables. With JavaScript disabled, use
-the standalone SVGs. The JSON file `summary.json` contains aggregate counts,
+Open `report.html` in a browser. You can copy it alone. Select a number at
+the top to jump to its section.
+
+| Summary | What it counts |
+| --- | --- |
+| Input rows | Nonblank data rows in the user CSV before filtering, including repeats and both labels. |
+| Eligible positive triplets | Distinct combinations of normalized CDR3β, epitope and two-field HLA that qualify as positives. |
+| Total exported samples (Build only) | Rows across all three CSVs. Each eligible positive contributes one positive row and one paired presumed negative row. |
+
+`inspect` uses only the user CSV and runs no splitting, pairing or leakage checks.
+In a build, reference positives can reveal additional targets for a receptor
+and reduce the eligible count. For example, if 19 triplets qualify in Inspect
+and one loses eligibility in Build, the build exports 18 pairs (36 rows).
+
+**Split tables** filters only per-split details. The summary, figures and
+cross-source comparisons stay unchanged. Choose **All splits** to see all rows.
+**Print report** and the browser's print command expand all tables and include
+all splits. Closing the preview restores the filter and expanded tables.
+**Download SVG** saves the same file as in `figures/`. With JavaScript disabled,
+use the standalone SVGs. The JSON file `summary.json` contains aggregate counts,
 denominators, thresholds, mappings and run settings. Percentages on the page
 are rounded to two decimal places. An empty denominator has no percentage.
 
 **Before sharing**, check the filenames and mapped headers. These are visible
 even though the report omits input directories, raw records and sequence strings.
+When saving a PDF, check the print preview. If your browser adds the local
+path to the report, turn off headers and footers before saving.
 The exported CSVs contain the actual sequences.
 
 ### Reading the figures
@@ -350,16 +366,16 @@ The exported CSVs contain the actual sequences.
   count uses distinct eligible positive triplets. Eligible donor rows and
   distinct donor receptors are counted separately from positives and from
   actual donor use. With zero positives, follow the link to the step
-  that removed the last row. Inspection omits reference evidence and runs no
-  split, pairing or leakage checks. A build can find additional positive targets.
+  that removed the last row.
 - **5 · Split sizes.** Compare each bar (the split’s share of all positives)
   with its target line. Exported rows include positives and presumed negatives.
   Distinct receptors, epitopes and HLA alleles count both labels within each split.
 - **6 · Epitope rank and abundance.** Each split ranks normalized epitopes by
   decreasing positive triplet count across HLA alleles. Ties occupy consecutive
   ranks. Both axes use logarithmic scales. Top 1 and Top 10 shares use all
-  positive triplets in the split. Singleton shares and the exact frequencies
-  in the expandable tables use distinct epitopes in that split.
+  positive triplets in the split. Top 10 covers all positives if there are
+  fewer than ten epitopes. The tables show what fraction of distinct epitopes
+  in the split have exactly *k* positive triplets. Singletons have *k* = 1.
 - **7 · Sequence overlap.** Each panel counts distinct sequences. The diagonal
   gives each source's size. Other cells give exact intersections. Shading scales
   with log(1 + count) up to each panel's maximum. The table separately counts
@@ -370,17 +386,29 @@ The exported CSVs contain the actual sequences.
   both exported labels and all comparable reference sequences, including negative
   and unlabelled rows. CDR3β and epitopes are deduplicated independently.
   Isolation checks also cover unused donors.
-- **9–11 · Presumed negatives.** Tier shares count all presumed negative rows
+- **9–10 · Presumed negatives.** Tier shares count all presumed negative rows
   in each split. Reuse shares count distinct donor CDR3β sequences actually
   used in that split. The same denominator applies to the share also found in
-  its positives. Section 04 includes eligible donors even if unused. Length
-  profiles count rows by label. A tier cannot establish biological nonbinding.
+  its positives. Section 04 includes eligible donors even if unused.
+  A tier cannot establish biological nonbinding.
+- **11 · CDR3β length by label.** Each percentage uses all rows with that
+  label in that split. A reused donor counts once per use. The three panels
+  share a vertical scale. Filled dots on a solid line show positives. Open
+  circles on a dashed line show presumed negatives. A dot centred in a circle
+  indicates overlapping values. Check the table for small differences that
+  may be hard to see.
 - **12–13 · UMAP.** Each map fits the full distinct union from both labels in
   the three CSVs. Receptor 2-mer frequencies lose global order. Peptide features
-  retain all nine positions. A shared peptide has one point and is highlighted
-  in each applicable panel. Reference-only sequences and unused donors add no
-  points. Fewer than three distinct sequences produce an explanation for that
-  map. Only the independent checks assess isolation.
+  retain all nine positions. The four panels of each map share one fit and
+  the same axis limits. One unit has the same display length on both axes.
+  Each split's percentage uses the full distinct union for that map.
+  A shared peptide appears once as a diamond in the overview and is highlighted
+  at the same coordinates in each split that contains it. The split percentages
+  can therefore sum to more than 100%. Reference-only sequences and unused
+  donors add no points. With fewer than three distinct sequences, the report
+  explains why it skipped the fit. Separation or overlap in two dimensions
+  cannot establish whether leakage occurred. Use the independent checks
+  to assess isolation.
 
 Report generation follows the independent CSV checks. A failure during a build
 leaves the entire new destination unpublished. Run `inspect` separately for
