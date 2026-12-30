@@ -437,23 +437,28 @@ and printed reports always show all splits.</p>
 </section>
 <section id="lengths">
   {{ heading("lengths") }}
-  <p>Each row in the checked CSVs contributes once. Percentages use the row count for the
-  same split and label. Repeated donors therefore carry more weight than donors used once.</p>
-  {{ chart("positive_negative_cdr3_length", "CDR3β length counts and percentages within each split and label") }}
+  <p>Each line shows the percentage of exported rows at each length within one split and label.
+  A donor contributes once per use, so repeated donors carry more weight.</p>
+  {{ chart("positive_negative_cdr3_length", "Two lines per split compare CDR3β length percentages for positives (solid line, filled dots) and presumed negatives (dashed line, open circles) on a shared scale.") }}
   {% set lengths = s.positive_negative_cdr3_length.train %}
-  <p>Training rows cover {{ lengths.positive.counts | length }} distinct positive lengths and
-  {{ lengths.presumed_negative.counts | length }} distinct presumed negative lengths.</p>
+  <p>When the percentages match, the dot and circle share a centre. Small differences can look
+  like an exact match. Check the counts below. In training, the number of distinct lengths is
+  {{ lengths.positive.counts | length }} for positives and
+  {{ lengths.presumed_negative.counts | length }} for presumed negatives.</p>
   <p>Length differences can reveal differences in sample composition. They cannot show whether
   a model used length to predict the label.</p>
-  <details><summary>Observed lengths by split and label</summary>
+  <details><summary>Row counts and percentages by split, length and label</summary>
     <table>
-      <thead><tr><th>Split</th><th>Label</th><th>Length (aa)</th><th>Rows / rows with this label</th></tr></thead>
+      <thead><tr><th>Split</th><th>Length (aa)</th>
+        <th>Positive rows / positives</th><th>Presumed negative rows / presumed negatives</th></tr></thead>
       {% for name, group in s.positive_negative_cdr3_length.items() %}
-      {% for key, hist in group.items() %}
-      {% for k, count in hist.counts.items() %}
-      <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ key | replace("_", " ") | capitalize }}</td>
-        <td>{{ k }}</td><td id="{{ key }}-{{ name }}-{{ k }}">{{ ratio(count, hist.denominator) }}</td></tr>
-      {% endfor %}
+      {% for k in range(s.cdr3_length.task_range[0], s.cdr3_length.task_range[1] + 1) %}
+      <tr data-split="{{ name }}"><td>{{ split_labels[name] }}</td><td>{{ k }}</td>
+        {% for key in ("positive", "presumed_negative") %}
+        {% set hist = group[key] %}
+        <td id="{{ key }}-{{ name }}-{{ k }}">{{ ratio(hist.counts.get(k | string, 0), hist.denominator) }}</td>
+        {% endfor %}
+      </tr>
       {% endfor %}
       {% endfor %}
     </table>

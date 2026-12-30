@@ -109,6 +109,8 @@ tr:target td { background:#fff1cf }
   .tools { gap:0 8px }
   table { width:max-content; min-width:100% }
   td { max-width:260px }
+  #lengths table { width:100% }
+  #lengths :is(th, td) { padding-inline:4px; overflow-wrap:normal }
   figure::before { content:"Scroll horizontally to view the full figure →"; display:block; text-align:left; color:var(--muted) }
 }
 @media print {

@@ -124,7 +124,7 @@ def test_donor_figures_and_page_by_split(tmp_path):
     assert "Also positive in split" in labels["donor_reuse"]
     assert "eligible donors" in page.split('<section id="reuse">')[1].split("</section>")[0]
     cells = {}
-    for name in ("donor_distribution", "donor_reuse", "positive_negative_cdr3_length"):
+    for name in ("donor_distribution", "donor_reuse"):
         svg = ElementTree.parse(out / f"report/figures/{name}.svg")
         cells.update({g.get("id").removeprefix(name + "-"): [t.text for t in g.findall(".//{*}text")]
                       for g in svg.findall(".//{*}g[@id]")})
@@ -132,17 +132,12 @@ def test_donor_figures_and_page_by_split(tmp_path):
                                 ("external_test", "External", 1)]:
         group = stats["donor_reuse"][split]
         for prefix, hist in [("tier", stats["donor_distribution"][split]),
-                             ("uses", group["distribution"]),
-                             *stats["positive_negative_cdr3_length"][split].items()]:
+                             ("uses", group["distribution"])]:
             n = hist["denominator"]
             for k, count in hist["counts"].items():
                 key = f"{prefix}-{split}-{k}"
                 value = f"{count} / {n} ({count / n:.2%})"
-                if prefix in ("positive", "presumed_negative"):
-                    assert cells[key] == [str(count), f"{count / n:.2%}"]
-                    assert cells[f"{prefix}-{split}-total"] == [str(n)]
-                else:
-                    assert cells[key] == [value]
+                assert cells[key] == [value]
                 assert f'id="{key}">{value}</td>' in page
         overlap = group["positive_overlap"]
         value = f'{overlap["count"]} / {overlap["denominator"]} ({overlap["fraction"]:.2%})'
@@ -155,3 +150,26 @@ def test_donor_figures_and_page_by_split(tmp_path):
     donor_page = page.split('<section id="donors">')[1]
     assert "unused donors" in donor_page and "binding prevalence" in donor_page
     assert "biological nonbinding" in donor_page and "User negatives" in donor_page
+
+
+def test_label_lengths_count_every_exported_row(tmp_path):
+    out = tmp_path / "out"
+    assert main([*donor_case(tmp_path, True), "--report", "--out", str(out)]) == 0
+    stats, page, _ = read_report(out)
+    section = page.split('<section id="lengths">')[1].split("</section>")[0]
+    for split in ("train", "internal_test", "external_test"):
+        with (out / f"{split}.csv").open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        for label, key in [("1", "positive"), ("0", "presumed_negative")]:
+            sequences = [r["CDR3B"] for r in rows if r["Label"] == label]
+            counts = Counter(map(len, sequences))
+            n = len(sequences)
+            hist = stats["positive_negative_cdr3_length"][split][key]
+            assert n == hist["denominator"] == sum(counts[k] for k in range(10, 21))
+            if split == "train" and label == "0":
+                assert len(set(sequences)) == 7 < n
+                assert counts == {10: 2, 11: 2, 12: 2, 13: 5, 14: 2}
+            for k in range(10, 21):
+                assert hist["counts"].get(str(k), 0) == counts[k]
+                value = f"{counts[k]} / {n} ({counts[k] / n:.2%})"
+                assert f'id="{key}-{split}-{k}">{value}</td>' in section

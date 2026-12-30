@@ -323,12 +323,11 @@ def _sequence_figure(title, caption, references, width, body_height):
     return fig, labels
 
 
-def _cell(ax, x, y, value, text, key, *, color=None):
+def _cell(ax, x, y, value, text, key):
     ax.add_patch(Rectangle((x - .5, y - .5), 1, 1, facecolor=HEAT(float(value)),
                            edgecolor="white", linewidth=.8))
     # Midtones in HEAT need black before the background is dark enough for white.
-    if color is None:
-        color = INK if value < .68 else "black" if value < .8 else "white"
+    color = INK if value < .68 else "black" if value < .8 else "white"
     ax.text(x, y, text, ha="center", va="center", fontsize=DETAIL_SIZE, color=color, gid=key)
 
 
@@ -457,40 +456,52 @@ def _donor_shares(stats: dict, *, reuse: bool) -> Figure:
 def _label_lengths(stats: dict, task_range: list[int]) -> Figure:
     low, high = task_range
     lengths = range(low, high + 1)
-    left, cell_width = 2.7, .55
-    width = left + cell_width * len(lengths) + .25
-    fig = _canvas(4.6, width)
+    fig = _canvas(4.6)
     fig.text(.03, .92, "CDR3β length by label", fontsize=11, weight="bold")
-    fig.text(.03, .85, "Counts and shares by length (aa) within each split and label. Repeat uses count each time.",
+    fig.text(.03, .85, "Percentages use rows within each split and label. Each use of a donor counts once.",
              color=MUTED)
-    fig.text((left - .12) / width, .75, "Rows", ha="right", color=MUTED)
-    ax = fig.add_axes([left / width, .055, cell_width * len(lengths) / width, .66])
-    ax.set_xlim(-.5, len(lengths) - .5)
-    ax.set_ylim(5.9, -.5)
-    ax.set_xticks(range(len(lengths)), [str(k) for k in lengths])
-    ax.xaxis.tick_top()
-    ax.set_yticks([])
-    # Keep the label and total columns separate even for large CSVs.
-    x_split = -.5 - (left - .32) / cell_width
-    x_label = -.5 - (left - 1.06) / cell_width
-    for i, (name, group) in enumerate(stats.items()):
-        for j, (key, label) in enumerate([("positive", "Positive"), ("presumed_negative", "Presumed neg.")]):
-            hist = group[key]
-            n = hist["denominator"]
-            y = 2.2 * i + j
-            ax.text(x_label, y, label, va="center", color=LABEL_COLORS[key], fontsize=7)
-            if not j:
-                ax.text(x_split, y + .5, SPLIT_LABELS[name], va="center", weight="bold",
-                        color=SPLIT_COLORS[name])
-            ax.text(-.5 - .12 / cell_width, y, f"{n:,}", va="center", ha="right",
-                    gid=f"{key}-{name}-total")
-            if n:
-                for x, length in enumerate(lengths):
-                    count = hist["counts"].get(str(length), 0)
-                    _cell(ax, x, y, count / n, f"{count:,}\n{count / n:.2%}", f"{key}-{name}-{length}",
-                          color="white" if count / n > .70 else INK)
-            else:
-                ax.text(.5, y, EMPTY, ha="center", va="center", transform=ax.get_yaxis_transform())
+    axes = fig.subplots(1, 3, sharey=True)
+    fig.subplots_adjust(left=.085, right=.97, bottom=.21, top=.73, wspace=.15)
+    blue, orange = LABEL_COLORS["positive"], LABEL_COLORS["presumed_negative"]
+    peak = 0
+    identical = []
+    for ax, (name, label) in zip(axes, SPLIT_LABELS.items(), strict=True):
+        group = stats[name]
+        # The checked CSVs have one presumed negative for every positive.
+        n = group["positive"]["denominator"]
+        positive = [100 * group["positive"]["fractions"].get(str(k), 0) for k in lengths]
+        negative = [100 * group["presumed_negative"]["fractions"].get(str(k), 0) for k in lengths]
+        peak = max(peak, max(positive), max(negative))
+        if positive == negative:
+            identical.append(label)
+        ax.set_title(label, loc="left", color=SPLIT_COLORS[name])
+        ax.set_title(f"Rows per label  ·  {n:,}", loc="right", color=MUTED,
+                     fontsize=DETAIL_SIZE, weight="normal")
+        ax.set_xticks(lengths)
+        ax.set_xlim(low - .6, high + .6)
+        ax.spines[["top", "right"]].set_visible(False)
+        for side in ("left", "bottom"):
+            ax.spines[side].set(linewidth=.6, color=MUTED, zorder=1)
+        ax.tick_params(length=2.2, width=.6, pad=3, colors=INK)
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", color=GRID)
+        ax.plot(lengths, positive, color=blue, linewidth=1.5, gid=f"{name}-positive")
+        rings, = ax.plot(lengths, negative, color=orange, linestyle=(0, (3, 2)), marker="o",
+                         markersize=5.2, markeredgewidth=.95, markerfacecolor="white",
+                         clip_on=False, gid=f"{name}-presumed_negative")
+        # Keep both marks whole at zero and draw coincident centres above the rings.
+        ax.scatter(lengths, positive, s=2.7**2, color=blue, linewidths=0, zorder=3,
+                   clip_on=False, gid=f"{name}-dots")
+    axes[0].set_ylim(0, 1.06 * peak)
+    axes[0].yaxis.set_major_locator(MaxNLocator(nbins=6, integer=True))
+    axes[0].set_ylabel("Frequency (%)", color=INK)
+    fig.text(.53, .10, "CDR3β length (aa)", ha="center")
+    dot = Line2D([], [], color=blue, linewidth=1.5, marker="o", markersize=2.7, markeredgewidth=0)
+    fig.legend([dot, rings], ["Positive", "Presumed negative"], ncol=2, frameon=False,
+               loc="center right", bbox_to_anchor=(.98, .935))
+    if identical:
+        fig.text(.03, .035, "Both labels have identical counts at every length  ·  " + ", ".join(identical),
+                 color=MUTED)
     return fig
 
 

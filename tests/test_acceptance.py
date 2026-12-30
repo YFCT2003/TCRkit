@@ -38,6 +38,8 @@ def test_independent_acceptance(tmp_path, case):
     reported = run([*args, "--report"], tmp_path / "reported")
     expected = verify_build(args, plain, reported)
     if case == "many":
+        assert all(g["positive"] == g["presumed_negative"]
+                   for g in expected["positive_negative_cdr3_length"].values())
         assert expected["cleaning"]["positive_triplets"] == inspected["cleaning"]["positive_triplets"] - 1
         assert expected["cdr3_length"]["valid_input"] == inspected["cdr3_length"]["valid_input"]
         assert inspected["cdr3_length"]["eligible_missing_species"] == 1
@@ -156,6 +158,14 @@ def test_detect_corruption(tmp_path, monkeypatch):
     reject(report / "report.html", b"Distinct donors / donors used", b"Rows / donors used", "HTML reuse")
     reject(report / "figures/sequence_overlap.svg", b"fill: #155273", b"fill: #f2f6f8", "sequence_overlap.svg")
     reject(report / "figures/nearest_distance.svg", b"0.00%", b"9.99%", "nearest_distance.svg")
+    reject(report / "report.html", b'positive-train-10">0 /', b'positive-train-10">1 /', "HTML lengths")
+    svg = report / "figures/positive_negative_cdr3_length.svg"
+    reject(svg, b"stroke-dasharray", b"no-dashes", "positive_negative_cdr3_length.svg")
+    dots = result.figures["positive_negative_cdr3_length"].axes[0].collections[0]
+    with monkeypatch.context() as patch:
+        patch.setattr(dots, "get_zorder", lambda: 0)
+        with pytest.raises(AssertionError, match="positive_negative_cdr3_length.svg"):
+            verify_build(args, plain, result)
     reject(report / "report.html", b"base64,P", b"base64,Q", "embedded")
     used = {c for _, c, _, _, _ in result.pairs} | {p[-1] for p in result.pairs}
     unused = next(d for d in result.donors if d[0] not in used)

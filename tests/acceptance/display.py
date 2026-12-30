@@ -156,9 +156,11 @@ def build_page(rows, s, prose, sections):
         u = s["donor_reuse"][name]
         for key, hist in [("donors", s["donor_distribution"][name]), ("reuse", u["distribution"])]:
             rows[key].extend([label, k, ratio(v, hist["denominator"])] for k, v in hist["counts"].items())
-        for key, hist in s["positive_negative_cdr3_length"][name].items():
-            rows["lengths"].extend([label, key.replace("_", " ").capitalize(), k, ratio(v, hist["denominator"])]
-                                   for k, v in hist["counts"].items())
+        lengths = s["positive_negative_cdr3_length"][name]
+        for k in range(10, 21):
+            rows["lengths"].append([label, str(k), *(
+                ratio(hist["counts"].get(str(k), 0), hist["denominator"])
+                for hist in (lengths["positive"], lengths["presumed_negative"]))])
     for name, label in LABELS.items():
         g = s["split_summary"]["splits"][name]
         rows["splits"].append([label, num(g["distinct_cdr3b"]), num(g["distinct_epitopes"]), num(g["distinct_hla"])])
@@ -193,6 +195,9 @@ def build_page(rows, s, prose, sections):
     assert "<th>Rows / presumed negatives</th>" in sections["donors"]
     assert "<th>Distinct donors / donors used</th>" in sections["reuse"], "HTML reuse"
     assert "<th>Also positive / donors used</th>" in sections["reuse"]
+    assert 'alt="Two lines per split' in sections["lengths"]
+    columns = "<th>Positive rows / positives</th><th>Presumed negative rows / presumed negatives</th>"
+    assert columns in sections["lengths"], "HTML lengths"
     for key in ("overlap", "distance"):
         assert "data-split=" not in sections[key]
     prose("splits", num(sum(g["rows"] for g in s["split_summary"]["splits"].values())), num(total))

@@ -202,6 +202,61 @@ def check_fit(field, info, fig, root, labels, result, groups):
             points(ax, artist, node, xy[idx])
 
 
+def label_lengths(name, stats, root, fig, labels):
+    assert "Frequency (%)" in labels and "CDR3β length (aa)" in labels
+    assert "Positive" in labels and "Presumed negative" in labels
+    lengths = np.arange(10, 21)
+    first = fig.axes[0]
+    assert first.get_ylim()[0] == 0
+    assert 0 in first.get_yticks() and len(first.get_yticks()) >= 3
+    identical = []
+    for ax, (split, title) in zip(fig.axes, LABELS.items(), strict=True):
+        assert ax.get_title(loc="left") == title
+        assert ax.get_ylim() == first.get_ylim()
+        np.testing.assert_array_equal(ax.get_yticks(), first.get_yticks())
+        np.testing.assert_array_equal(ax.get_xticks(), lengths)
+        positive, negative = ax.lines
+        dots, = ax.collections
+        for side in ("left", "bottom"):
+            spine = ax.spines[side]
+            assert spine.get_visible() and spine.get_linewidth() == .6
+            assert spine.get_zorder() < positive.get_zorder()
+        assert not any(ax.spines[side].get_visible() for side in ("right", "top"))
+        assert not negative.get_clip_on() and not dots.get_clip_on()
+        for line, key, style, color in [(positive, "positive", "-", "#12658b"),
+                                         (negative, "presumed_negative", "--", "#ca5a29")]:
+            hist = stats[split][key]
+            n = hist["denominator"]
+            assert ax.get_title(loc="right") == f"Rows per label  ·  {n:,}"
+            assert ax.get_title(loc="right") in labels
+            counts = [hist["counts"].get(str(k), 0) for k in lengths]
+            assert sum(counts) == n
+            xy = np.column_stack((lengths, np.array(counts) * 100 / n))
+            np.testing.assert_allclose(line.get_xydata(), xy)
+            assert line.get_linestyle() == style
+            node = root.find(f".//{{*}}g[@id='{name}-{split}-{key}']")
+            path = node.find("{*}path")
+            assert color in path.get("style") and ("stroke-dasharray" in path.get("style")) == (style == "--")
+            vertices = np.array(re.findall(r"[ML] ([\d.-]+) ([\d.-]+)", path.get("d")), float)
+            np.testing.assert_allclose(vertices, pixels(ax, xy), atol=1e-5, rtol=0)
+            if key == "positive":
+                node = root.find(f".//{{*}}g[@id='{name}-{split}-dots']")
+            marks = node.findall(".//{*}use")
+            coords = [(m.get("x"), m.get("y")) for m in marks]
+            np.testing.assert_allclose(np.array(coords, float), pixels(ax, xy), atol=1e-5, rtol=0)
+            fill = color if key == "positive" else "#ffffff"
+            assert all(f"fill: {fill}" in m.get("style") and color in m.get("style") for m in marks)
+        assert negative.get_marker() == "o" and negative.get_markerfacecolor() == "white"
+        assert dots.get_zorder() > negative.get_zorder()
+        assert 0 < np.sqrt(dots.get_sizes()[0]) < negative.get_markersize() - negative.get_markeredgewidth()
+        if stats[split]["positive"] == stats[split]["presumed_negative"]:
+            identical.append(title)
+            np.testing.assert_array_equal(dots.get_offsets(), negative.get_xydata())
+    notes = [s for s in labels if "identical counts" in s]
+    assert notes == (["Both labels have identical counts at every length  ·  " + ", ".join(identical)]
+                     if identical else [])
+
+
 def heatmap(name, s, root, fig):
     labels = []
     shades = []
@@ -210,8 +265,7 @@ def heatmap(name, s, root, fig):
         total = hist["denominator"]
         for k in keys:
             count = hist["counts"].get(str(k), 0)
-            if name != "positive_negative_cdr3_length":
-                shades.append(count / total)
+            shades.append(count / total)
             if fractions:
                 labels.append(ratio(count, total))
             else:
@@ -239,14 +293,6 @@ def heatmap(name, s, root, fig):
                     for t, hist in targets.items():
                         labels.extend([f"{sources[q]} → {sources[t]}", num(hist["denominator"])])
                         cells(hist, keys)
-    elif name == "positive_negative_cdr3_length":
-        keys = range(10, 21)
-        labels.extend(map(str, keys))
-        for key, group in s[name].items():
-            for label, hist in group.items():
-                labels.extend(["Positive", LABELS[key]] if label == "positive" else ["Presumed neg."])
-                labels.append(num(hist["denominator"]))
-                cells(hist, keys)
     else:
         reuse = name == "donor_reuse"
         groups = [g["distribution"] if reuse else g for g in s[name].values()]
@@ -330,12 +376,13 @@ def build_chart(name, fig, root, labels, s, result, groups):
             np.testing.assert_allclose(np.array(marks, float), pixels(ax, ends), atol=1e-5, rtol=0)
             assert all(ax.bbox.contains(*ax.transData.transform(point)) for point in ends)
         match_labels(labels[-len(metrics):], metrics)
+    elif name == "positive_negative_cdr3_length":
+        label_lengths(name, s[name], root, fig, labels)
     else:
         expected = heatmap(name, s, root, fig)
         match_labels(labels[:len(expected)], expected)
-        if name != "positive_negative_cdr3_length":
-            scale = "log(1 + count)" if name == "sequence_overlap" else "0–100%"
-            assert scale in labels[len(expected) + 1]
+        scale = "log(1 + count)" if name == "sequence_overlap" else "0–100%"
+        assert scale in labels[len(expected) + 1]
         rest = labels[len(expected)+2:]
         if name.startswith("donor"):
             tail = []
