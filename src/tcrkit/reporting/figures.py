@@ -11,6 +11,7 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator
+from matplotlib.transforms import blended_transform_factory
 
 from tcrkit.reporting.embeddings import Projection
 
@@ -119,17 +120,20 @@ def _cdr3_lengths(stats: dict, mapped: bool) -> Figure:
 
 def _epitope_lengths(stats: dict) -> Figure:
     target = stats["task_length"]
-    title = f"Epitope length  ·  {target}-mers"
-    caption = "Valid user rows by peptide length before filtering. Shading marks the target length."
+    title = f"Epitope length  ·  {target}-mers among valid rows"
+    caption = "Each valid epitope counts once per input row before filtering."
+    if stats["in_range"]:
+        caption += f" The dark bar marks {target}-mers."
+    elif stats["valid_rows"]:
+        caption += f" No {target}-mers observed."
     fig = _figure(title, caption, stats["in_range"], stats["valid_rows"], 3.6)
     if not stats["valid_rows"]:
         return fig
 
     # Use observed categories so a single very long sequence cannot stretch the axis.
     lengths = sorted(map(int, stats["counts"]))
-    ax = fig.add_axes([.11, .20, .85, .51])
+    ax = fig.add_axes([.125, .20, .85, .56])
     ax.set_axisbelow(True)
-    ax.grid(axis="y", color=GRID)
     ax.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
     ax.yaxis.set_major_formatter("{x:,.0f}")
     for i, length in enumerate(lengths):
@@ -141,37 +145,58 @@ def _epitope_lengths(stats: dict) -> Figure:
         if k == target:
             bar.set_color(DARK_BLUE)
     if len(lengths) <= 10:
+        ax.grid(False, axis="y")
         ax.bar_label(bars, labels=[f"{v:,}" for v in values], padding=3, fontsize=DETAIL_SIZE)
-    stride = (len(lengths) + 15) // 16
+    else:
+        ax.grid(axis="y", color=GRID)
+    stride = (len(lengths) + 23) // 24
     ticks = [i for i, k in enumerate(lengths) if i % stride == 0 or k == target]
     ax.set_xticks(ticks, [str(lengths[i]) for i in ticks])
     ax.set_xlim(-.75, len(lengths) - .25)
     ax.set_ylim(bottom=0, top=ax.get_ylim()[1] * 1.18)
-    ax.set_xlabel("Observed length (amino acids)", labelpad=6)
+    ax.set_ylabel("Input rows")
+    ax.set_xlabel("Observed epitope length (aa)", labelpad=6)
     return fig
 
 
-def _rows(fig: Figure, rows: list[tuple[str, int, str]], total: int) -> None:
+def _rows(fig: Figure, rows: list[tuple[str, int]], total: int, excluded: list[int] | None = None) -> None:
     """A common scale from zero to the stated denominator for every row."""
     height = fig.get_figheight() / UNIT
-    ax = fig.add_axes([.30, .16 / height, .40, 1 - .92 / height])
+    if excluded is None:
+        left, right = .20, .73
+        headers = [(.85, "Rows"), (.97, "Of verified")]
+    else:
+        left, right = .23, .58
+        headers = [(.71, "First excluded"), (.85, "Remaining"), (.97, "Of input")]
+    for x, title in headers:
+        fig.text(x, 1 - .90 / height, title, ha="right", weight="bold")
+    ax = fig.add_axes([left, .12 / height, right - left, 1 - 1.12 / height])
     ax.set_axis_off()
     ax.set_xlim(0, total)
     ax.set_ylim(len(rows) - .5, -.5)
     ax.barh(range(len(rows)), [total] * len(rows), height=.56, color=GRID)
-    ax.barh(range(len(rows)), [n for _, n, _ in rows], height=.56, color=DARK_BLUE)
-    for i, (label, _, detail) in enumerate(rows):
-        ax.text(-.675, i, label, va="center", transform=ax.get_yaxis_transform())
-        ax.text(1.675, i, detail, va="center", ha="right", transform=ax.get_yaxis_transform())
+    ax.barh(range(len(rows)), [n for _, n in rows], height=.56, color=DARK_BLUE)
+    # Match column headers in figure coordinates and bar centres in data coordinates.
+    transform = blended_transform_factory(fig.transFigure, ax.transData)
+    for i, (label, count) in enumerate(rows):
+        ax.text(left - .018, i, label, va="center", ha="right", transform=transform)
+        values = [f"{count:,}", f"{count / total:.2%}"]
+        if excluded is not None:
+            values.insert(0, f"{excluded[i - 1]:,}" if i else "–")
+        for (x, _), value in zip(headers, values, strict=True):
+            ax.text(x, i, value, va="center", ha="right", transform=transform)
 
 
 def _hla(stats: dict) -> Figure:
     total = stats["valid_rows"]
-    rows = [(a["allele"], a["count"], ratio(a["count"], total)) for a in stats["top_15"]]
+    rows = [(a["allele"], a["count"]) for a in stats["top_15"]]
+    caption = f"Allele shares among verified rows (n = {total:,})."
     if stats["other"]:
-        rows.append(("Other alleles", stats["other"], ratio(stats["other"], total)))
-    fig = _figure("Verified two-field HLA  ·  input coverage",
-                  "Top 15 alleles and remainder. Bar shares use verified user rows only.",
+        rows.append(("Other alleles", stats["other"]))
+        caption += " The last bar combines all alleles outside the top 15."
+    elif not total:
+        caption = "No verified rows for allele or locus shares."
+    fig = _figure("Two-field HLA coverage  ·  verified / input", caption,
                   total, stats["input_rows"], 1 + .34 * max(3, len(rows)))
     if rows:
         _rows(fig, rows, total)
@@ -183,12 +208,11 @@ def _hla(stats: dict) -> Figure:
 def _flow(stats: dict) -> Figure:
     total = stats["input_rows"]
     fig = _figure("Eligible positive triplets  ·  input yield",
-                  "Rows remaining after each exclusion. Right column shows remaining / input.",
+                  "Bars show the share of input rows remaining. Each row leaves at its first exclusion.",
                   stats["positive_triplets"], total, 4.7)
-    rows = [("User input", total, ratio(total, total))]
-    rows.extend((STEPS[step["step"]], step["remaining"], ratio(step["remaining"], total))
-                for step in stats["steps"])
-    _rows(fig, rows, total)
+    rows = [("User input", total)]
+    rows.extend((STEPS[step["step"]], step["remaining"]) for step in stats["steps"])
+    _rows(fig, rows, total, [step["excluded"] for step in stats["steps"]])
     return fig
 
 
@@ -196,29 +220,34 @@ def _split_summary(stats: dict) -> Figure:
     total = stats["total_positives"]
     fig = _canvas(4)
     fig.text(.03, .91, "Positive triplets by split", fontsize=11, weight="bold")
-    fig.text(.03, .84, "Bars show positive shares. Vertical marks show targets.",
+    fig.text(.03, .84, f"Bars show each split’s share of {total:,} positives. Vertical lines mark the targets.",
              color=MUTED)
-    fig.text(.84, .84, "Actual / total", ha="right", color=MUTED)
-    fig.text(.974, .84, "Target", ha="right", color=MUTED)
-    ax = fig.add_axes([.17, .48, .43, .32])
+    positions = (.73, .85, .97)
+    for x, title in zip(positions, ("Positives", "Actual", "Target"), strict=True):
+        fig.text(x, .755, title, ha="right", weight="bold")
+    ax = fig.add_axes([.15, .45, .45, .27])
     ax.set_axis_off()
     ax.set_xlim(0, 1)
     ax.set_ylim(2.5, -.5)
     columns = [("Positives", "positives"), ("Presumed neg.", "presumed_negatives"),
-               ("Rows", "rows"), ("CDR3β", "distinct_cdr3b"), ("Epitopes", "distinct_epitopes"),
+               ("Total rows", "rows"), ("CDR3β", "distinct_cdr3b"), ("Epitopes", "distinct_epitopes"),
                ("HLA", "distinct_hla")]
-    fig.text(.03, .39, "Exported rows", weight="bold")
+    exported = sum(group["rows"] for group in stats["splits"].values())
+    fig.text(.03, .39, f"Exported rows  ·  {exported:,}", weight="bold")
     fig.text(.62, .39, "Distinct values across both labels", weight="bold")
     for j, (title, _) in enumerate(columns):
         fig.text(.28 + .137 * j, .31, title, ha="right", color=MUTED)
+    transform = blended_transform_factory(fig.transFigure, ax.transData)
     for i, (name, split) in enumerate(stats["splits"].items()):
         target = split["target_share"]
         ax.barh(i, 1, height=.48, color=GRID)
         ax.barh(i, split["positive_share"] or 0, height=.48, color=SPLIT_COLORS[name])
         ax.vlines(target, i - .34, i + .34, color=INK, linewidth=1.2)
-        ax.text(-.32, i, SPLIT_LABELS[name], va="center", color=SPLIT_COLORS[name], weight="bold")
-        ax.text(1.56, i, ratio(split["positives"], total), va="center", ha="right")
-        ax.text(1.87, i, f"{target:.2%}", va="center", ha="right", color=MUTED)
+        ax.text(.03, i, SPLIT_LABELS[name], va="center", color=SPLIT_COLORS[name], weight="bold",
+                transform=transform)
+        actual = f"{split['positive_share']:.2%}" if total else EMPTY
+        for x, value in zip(positions, (f"{split['positives']:,}", actual, f"{target:.2%}"), strict=True):
+            ax.text(x, i, value, va="center", ha="right", transform=transform)
         y = .23 - .085 * i
         fig.text(.03, y, SPLIT_LABELS[name], color=SPLIT_COLORS[name], weight="bold")
         for j, (_, key) in enumerate(columns):

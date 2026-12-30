@@ -88,15 +88,24 @@ def input_chart(name, fig, root, labels, s):
         ax, = fig.axes
         lengths = sorted(data["counts"], key=int)
         values = [data["counts"][k] for k in lengths]
+        assert sum(values) == data["valid_rows"] and "Input rows" in labels
+        assert "Observed epitope length (aa)" in labels
         bars(root, ax, values)
-        ticks = [k for i, k in enumerate(lengths)
-                 if i % ((len(lengths)+15)//16) == 0 or int(k) in data.get("task_range", [9])]
+        for k, bar in zip(lengths, ax.containers[0], strict=True):
+            color = "#155273" if k == "9" else "#88b7d4"
+            assert np.allclose(bar.get_facecolor()[:3], to_rgb(color))
+        assert ("No 9-mers observed" in labels[-2]) == ("9" not in lengths)
+        ticks = [lengths[int(x)] for x in ax.get_xticks()]
+        if len(lengths) <= 24:
+            assert ticks == lengths
+        if "9" in lengths:
+            assert "9" in ticks
         match_labels(labels[:len(ticks)], ticks)
         end = len(labels)-3
         if len(values) <= 10:
             printed = [num(k) for k in values if k]
             match_labels(labels[end-len(printed):end], printed)
-            assert any(line.get_visible() for line in ax.get_ygridlines())
+        assert any(line.get_visible() for line in ax.get_ygridlines()) == (len(values) > 10)
         return
     if name == "hla_distribution":
         h = s["hla"]
@@ -104,15 +113,25 @@ def input_chart(name, fig, root, labels, s):
         rows = [(a["allele"], a["count"]) for a in h["top_15"]]
         if h["other"]:
             rows.append(("Other alleles", h["other"]))
-        match_labels([labels[-1 if total else -2]], [ratio(total, n)])
+        assert sum(count for _, count in rows) == total
         if not total:
-            assert labels[-1] == "No available data"
+            assert not fig.axes and labels[-2:] == [ratio(0, n), "No available data"]
             return
+        assert labels[-3:] == [ratio(total, n), "Rows", "Of verified"]
+        expected = [v for label, count in rows for v in (label, num(count), f"{count / total:.2%}")]
     else:
         total = n
-        rows = [("User input", n)] + [(STEPS[k["step"]], k["remaining"]) for k in s["cleaning"]["steps"]]
-        match_labels(labels[-1:], [ratio(s["cleaning"]["positive_triplets"], n)])
-    match_labels(labels[:-3], [v for label, count in rows for v in (label, ratio(count, total))])
+        remaining = n
+        rows = [("User input", n)]
+        expected = ["User input", "–", num(n), "100.00%"]
+        for step in s["cleaning"]["steps"]:
+            remaining -= step["excluded"]
+            label = STEPS[step["step"]]
+            rows.append((label, remaining))
+            expected.extend([label, num(step["excluded"]), num(remaining), f"{remaining / n:.2%}"])
+        assert remaining == s["cleaning"]["positive_triplets"]
+        assert labels[-4:] == [ratio(remaining, n), "First excluded", "Remaining", "Of input"]
+    match_labels(labels[:len(expected)], expected)
     bars(root, fig.axes[0], [total] * len(rows) + [k for _, k in rows], True)
 
 
@@ -238,15 +257,29 @@ def build_chart(name, fig, root, labels, s, result, groups):
         check_fit(f, s["umap"][f], fig, root, labels, result, groups[f])
     elif name == "split_summary":
         totals, shares, values = [], [], []
-        for key, g in s[name]["splits"].items():
+        ax, = fig.axes
+        assert ax.get_xlim() == (0, 1)
+        total = s[name]["total_positives"]
+        for i, (key, g) in enumerate(s[name]["splits"].items()):
             totals.extend([LABELS[key], *(num(g[k]) for k in ("positives", "presumed_negatives", "rows",
                                                                "distinct_cdr3b", "distinct_epitopes", "distinct_hla"))])
-            shares.extend([LABELS[key], ratio(g["positives"], s[name]["total_positives"]), f"{g['target_share']:.2%}"])
-            values.extend([1, g["positive_share"]])
-        bars(root, fig.axes[0], values, True)
+            actual = g["positives"] / total
+            target = g["target_share"]
+            shares.extend([LABELS[key], num(g["positives"]), f"{actual:.2%}", f"{target:.2%}"])
+            values.extend([1, actual])
+            path = root.find(f".//{{*}}g[@id='split_summary-LineCollection_{i + 1}']/{{*}}path")
+            assert path is not None
+            mark = np.array(re.findall(r"[ML] ([\d.-]+) ([\d.-]+)", path.get("d")), float)
+            # The vertical target must cross the centre of this split's bar.
+            x, y = pixels(ax, [(target, i)])[0]
+            np.testing.assert_allclose(mark[:, 0], x, atol=1e-5, rtol=0)
+            assert mark[:, 1].min() < y < mark[:, 1].max()
+        bars(root, ax, values, True)
         match_labels(labels[:len(shares)], shares)
+        assert labels[len(shares) + 2:len(shares) + 5] == ["Positives", "Actual", "Target"]
+        assert f"{total:,} positives" in labels[len(shares) + 1]
+        assert f"Exported rows  ·  {sum(g['rows'] for g in s[name]['splits'].values()):,}" in labels
         match_labels(labels[-len(totals):], totals)
-        assert [a.get_segments()[0][0, 0] for a in fig.axes[0].collections] == [.8, .1, .1]
     elif name == "epitope_abundance":
         metrics = []
         for k, label in [("top_1", "Top 1"), ("top_10", "Top 10"), ("singletons", "Singletons")]:

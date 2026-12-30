@@ -60,6 +60,7 @@ def check_html(page, sections, s):
     if not flow["positive_triplets"]:
         stop = next(k for k in flow["steps"] if not k["remaining"])
         assert f'href="#exclude-{stop["step"]}"' in header
+        assert sections["flow"].count(f'id="exclude-{stop["step"]}"') == 1
         assert f"{STEPS[stop['step']]} step removed the last {num(stop['excluded'])} row" in head
     if build:
         assert f"Reference files supplied · {len(files)-1}. Seed · 42." in head and "Independent checks passed" in head
@@ -105,6 +106,10 @@ def check_html(page, sections, s):
         histogram("cdr3", file["cdr3_invalid_reasons"], file["rows"])
     histogram("epitope", e["invalid_reasons"], n)
     histogram("epitope", e["counts"], e["valid_rows"])
+    assert 'alt="Input rows by epitope length' in sections["epitope"]
+    assert 'alt="HLA coverage across all input rows' in sections["hla"]
+    assert "<th>First exclusions</th><th>Remaining</th><th>All hits</th>" in sections["flow"], "HTML All hits"
+    assert 'alt="First exclusions and remaining rows' in sections["flow"]
     if h["valid_rows"]:
         rows["hla"].append([ratio(k, h["valid_rows"]) for k in h["loci"]["counts"].values()])
     histogram("hla", h["invalid_reasons"], n)
@@ -116,7 +121,7 @@ def check_html(page, sections, s):
           num(c["eligible_missing_species"]) if c["eligible_missing_species"] else "",
           ratio(c["in_range"], c["valid_rows"]))
     prose("epitope", 9, ratio(e["in_range"], e["valid_rows"]), ratio(e["in_range"], n) if e["valid_rows"] != n else "")
-    prose("hla", ratio(h["valid_rows"], n))
+    prose("hla", ratio(h["valid_rows"], n), 15 if h["other"] else "")
     prose("flow", ratio(flow["positive_triplets"], n), ratio(flow["donor_rows"], n), num(flow["distinct_donors"]))
     if build:
         build_page(rows, s, prose, sections)
@@ -177,7 +182,8 @@ def build_page(rows, s, prose, sections):
         prose(section, "2 400" if f == "cdr3b" else "9 20", num(n), info["reason"] or ratio(info["shared"], n),
               info["version"], info["encoding"], info["dimensions"], 3,
               "" if info["reason"] else f"2 {params['n_neighbors']} 0.1 42 1")
-    prose("splits", num(total))
+    assert 'alt="Actual and target shares of all positives' in sections["splits"]
+    prose("splits", num(sum(g["rows"] for g in s["split_summary"]["splits"].values())), num(total))
     prose("abundance", 1, 10, 10, metric(a["train"]["top_1"]), metric(a["external_test"]["singletons"]))
     train = ov["epitope"]["intersection"]["train"]
     prose("overlap", num(train["internal_test"]), num(train["external_test"]), 7, 8, 2, 2)

@@ -78,7 +78,7 @@ def test_offline_report_cli_values_and_privacy(user):
         assert any(value in text for text in figures[name])
         assert value in page
     assert "HLA-A*02:01" in figures["hla_distribution"]
-    assert "2 / 3 (66.67%)" in figures["hla_distribution"]
+    assert "66.67%" in figures["hla_distribution"]
     assert "Duplicate triplet" in figures["cleaning_flow"]
     for term in ("cdr3_unresolved_residue", "epitope_nonstandard_residue", "hla_missing",
                  "leading C", "Missing species", "All hits", "Distinct donors"):

@@ -339,14 +339,23 @@ The exported CSVs contain the actual sequences.
   In `summary.json`, `cdr3_length.valid_input` and `cdr3_length.eligible_positives`
   replace `before` and `after`. Each has its own denominator, counts and fractions.
   A zero denominator gives no percentage.
-- **2–4 · Input and eligibility.** Epitope lengths count valid epitope rows
-  before task filters. Each row leaves the funnel at its first exclusion. All hits can
-  overlap. The final count uses distinct eligible positive triplets. Donor
-  eligibility is separate. With zero positives, follow the link to the step
+- **2 · Epitope length.** The 9-mer share uses all rows with a valid epitope
+  before filtering, including repeats, both labels and all species. Invalid
+  epitopes are listed separately by reason.
+- **3 · HLA distribution.** Coverage uses all input rows. Allele and locus
+  shares use verified rows only. The chart ranks up to 15 two-field alleles
+  by count, breaks ties by allele name and groups the rest as Other alleles.
+- **4 · Positive eligibility.** Subtract only first exclusions at each step.
+  All hits can overlap because they include previously excluded rows. The final
+  count uses distinct eligible positive triplets. Eligible donor rows and
+  distinct donor receptors are counted separately from positives and from
+  actual donor use. With zero positives, follow the link to the step
   that removed the last row. Inspection omits reference evidence and runs no
   split, pairing or leakage checks. A build can find additional positive targets.
-- **5–6 · Splits and abundance.** Compare each split’s fraction of all positives
-  with its target. Top shares use positives within a split. The singleton
+- **5 · Split sizes.** Compare each bar (the split’s share of all positives)
+  with its target line. Exported rows include positives and presumed negatives.
+  Distinct receptors, epitopes and HLA alleles count both labels within each split.
+- **6 · Epitope abundance.** Top shares use positives within a split. The singleton
   share uses distinct peptides within that split, pooling HLA alleles.
 - **7–8 · Overlap and distance.** Two heatmaps share one SVG. Exact intersections
   and one-edit pairs count different things. Each distinct test sequence contributes

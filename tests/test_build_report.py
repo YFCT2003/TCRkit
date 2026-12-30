@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 
 import pytest
 
+from acceptance import run, verify_build
 from baseline_cases import write_case
 from tcrkit import pipeline
 from tcrkit.checks import CheckError
@@ -65,6 +66,9 @@ def assert_statistics(out):
         with (out / f"{split}.csv").open(encoding="utf-8", newline="") as stream:
             rows[split] = list(csv.DictReader(stream))
     total = sum(r["Label"] == "1" for group in rows.values() for r in group)
+    exported = sum(map(len, rows.values()))
+    assert f'Total exported samples<strong>{exported:,}</strong>' in page
+    assert f"Exported rows  ·  {exported:,}" in labels["split_summary"]
     assert stats["cleaning"]["steps"][-1]["remaining"] == total
     assert stats["cleaning"]["positive_triplets"] == stats["split_summary"]["total_positives"] == total
     # A one-epitope panel must still use integer triplet counts on the x axis.
@@ -82,7 +86,7 @@ def assert_statistics(out):
             assert summary[key] == len({r[column] for r in group})
         assert summary["positive_share"] == n / total and summary["target_share"] == TARGETS[split]
         share = f"{n:,} / {total:,} ({n / total:.2%})"
-        assert share in labels["split_summary"] and share in page
+        assert f"{n / total:.2%}" in labels["split_summary"] and share in page
         assert f"{TARGETS[split]:.2%}" in labels["split_summary"]
         for key in ("positives", "presumed_negatives", "rows", "distinct_cdr3b",
                     "distinct_epitopes", "distinct_hla"):
@@ -147,6 +151,25 @@ assert not {'matplotlib', 'jinja2', 'umap', 'tcrkit.reporting'}.intersection(sys
         assert stats["split_summary"]["splits"]["internal_test"]["distinct_hla"] == 2
         assert stats["epitope_abundance"]["internal_test"]["distribution"] == {"2": 1}
         assert stats["epitope_abundance"]["train"]["top_10"]["count"] == 10
+
+
+def test_short_external_bar_retains_its_true_share(tmp_path):
+    args = write_case(tmp_path / "inputs", "two")
+    # Only the singleton peptide can go to external testing. Additional
+    # positives share the training peptide across nine verified alleles.
+    with Path(args[1]).open("a", encoding="utf-8") as stream:
+        for aa in "DEFGHIKLMNPQRSTVW":
+            for hla in "A0101 A0201 A0301 A1101 A2402 A3201 B0702 B0801 C0702".split():
+                stream.write(f"CASS{aa * 8}F,GILGFVFTL,{hla},1\n")
+        # Each receptor group carries its own donor-only neighbour.
+        for aa in "ACDEFGHIKLMNPQRSTVWY":
+            stream.write(f"CASR{aa * 8}F,KLGGALQAKK,,1\n")
+    plain = run(args, tmp_path / "plain")
+    result = run([*args, "--report"], tmp_path / "reported")
+    summary = verify_build(args, plain, result)["split_summary"]
+    external = summary["splits"]["external_test"]
+    assert external["positive_share"] == 1 / 156 and external["target_share"] == .1
+    assert "1 / 156 (0.64%)" in (result.out / "report/report.html").read_text(encoding="utf-8")
 
 
 def test_reference_evidence_and_publish_order(tmp_path, monkeypatch):

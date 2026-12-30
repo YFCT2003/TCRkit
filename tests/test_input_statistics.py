@@ -169,6 +169,11 @@ def test_normalized_lengths_union_and_independent_denominators(tmp_path):
     assert c["eligible_positives"] == dict(denominator=3, counts={"4": 0, "10": 2, "11": 1, "21": 0},
                                             fractions={"4": 0, "10": 2/3, "11": 1/3, "21": 0})
     assert stats["cleaning"]["positive_triplets"] == 3
+    # Repeated, non-human and invalid-receptor rows still contribute peptides.
+    assert stats["epitope_length"] == {
+        "valid_rows": 8, "counts": {"4": 2, "9": 6}, "task_length": 9, "in_range": 6,
+        "invalid_reasons": {},
+    }
 
 
 def test_hla_top_15_breaks_ties_by_two_field_name_and_keeps_other_loci(tmp_path):
@@ -192,6 +197,7 @@ def test_hla_top_15_breaks_ties_by_two_field_name_and_keeps_other_loci(tmp_path)
           for name in [names[-1], *reversed(names[1:-2])]],
     ]
     assert hla["other"] == 1
+    assert sum(a["count"] for a in hla["top_15"]) + hla["other"] == hla["valid_rows"]
     assert hla["loci"] == {
         "denominator": 17, "counts": {"A": 8, "B": 8, "C": 1},
         "fractions": {"A": 8/17, "B": 8/17, "C": 1/17},

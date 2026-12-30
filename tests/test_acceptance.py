@@ -49,10 +49,12 @@ def test_independent_acceptance(tmp_path, case):
         assert expected["donor_reuse"]["train"]["max_uses"] > 1
 
 
-@pytest.mark.parametrize("case", ["empty", "ranked", "missing", "mixed"])
+@pytest.mark.parametrize("case", ["empty", "ranked", "missing", "mixed", "no_nine"])
 def test_inspect_denominators_and_release(tmp_path, case):
     if case == "empty":
         rows = ["XXX,?,,1", ",,A*02,0"]
+    elif case == "no_nine":
+        rows = ["CASSLGQETF,AAAA,,1"] * 2
     elif case == "missing":
         rows = ["ASSLGQET,GILGFVFTL,A0201,1,"]
     elif case == "mixed":
@@ -60,6 +62,7 @@ def test_inspect_denominators_and_release(tmp_path, case):
                 "CASSRRRRRRF,GILGFVFTL,A0201,1,", "CASS,AAAA,,0,human"]
     else:
         rows = [f"C{'A' * i},AAAAAAAAA,A*02:{i:02d},1" for i in range(1, 40)]
+        rows.extend(f"CASSAAAAAF,{'A' * i},,0" for i in [*range(7, 26), 27])
         rows += ["CASSAAAAAF,AAAAAAAAA,DRB1*01:01,1", "CASSAAAAAF,AAAAAAAAA,A*02:01/B*07:02,1",
                  "CASSAAAAAF,AAAAAAAAA,DRB1*01:01/DRA*01:01,1", "CASSAAAAAF,AAAAAAAAA,A*02:99:99N,1"]
     source = tmp_path / "user.csv"
@@ -117,7 +120,11 @@ def test_detect_corruption(tmp_path, monkeypatch):
     reject(report / "report.html", b"100.00%", b"99.99%", "HTML")
     reject(report / "report.html", b"Total exported samples<strong>", b"Total exported samples<strong>9", "HTML metrics")
     reject(report / "report.html", b'#flow">Eligible positive', b'#cdr3">Eligible positive', "HTML metrics")
-    reject(report / "figures/cleaning_flow.svg", b"100.00%", b"99.99%", r"cleaning_flow.svg: label 1.*99.99%")
+    reject(report / "figures/cleaning_flow.svg", b"100.00%", b"99.99%", r"cleaning_flow.svg: label 3.*99.99%")
+    reject(report / "report.html", b"<th>All hits</th>", b"<th>Removed</th>", "All hits")
+    svg = report / "figures/split_summary.svg"
+    marker = svg.read_bytes().split(b'id="split_summary-LineCollection_1"')[1].split(b'/>')[0]
+    reject(svg, marker, marker.replace(b'M ', b'M 9', 1), "split_summary")
     reject(report / "report.html", b"base64,P", b"base64,Q", "embedded")
     used = {c for _, c, _, _, _ in result.pairs} | {p[-1] for p in result.pairs}
     unused = next(d for d in result.donors if d[0] not in used)

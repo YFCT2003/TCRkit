@@ -173,8 +173,8 @@ and printed reports always show all splits.</p>
   {{ heading("epitope") }}
   <p>{{ e.task_length }}-mers among valid epitope rows · <b>{{ ratio(e.in_range, e.valid_rows) }}</b>.
   {% if e.valid_rows != user.rows %}Coverage across all input rows · {{ ratio(e.in_range, user.rows) }}.{% endif %}
-  Repeats count before filtering.</p>
-  {{ chart("epitope_length", "Epitope length in valid input rows") }}
+  Counts include repeats, both labels and all species before filtering, even when the receptor is invalid.</p>
+  {{ chart("epitope_length", "Input rows by epitope length before filtering. " ~ e.task_length ~ "-mers among valid epitopes · " ~ ratio(e.in_range, e.valid_rows)) }}
   {{ distribution("Invalid epitopes by reason", e.invalid_reasons, user.rows, "Reason") }}
   {{ distribution("Length counts", e.counts, e.valid_rows, "Length (aa)") }}
 </section>
@@ -182,10 +182,11 @@ and printed reports always show all splits.</p>
   <div class="comparison">
     <div>
       {{ heading("hla") }}
-      <p>Verified two-field alleles among all input rows · <b>{{ ratio(h.valid_rows, h.input_rows) }}</b>.
-      Each verified row contributes once, even if other fields are invalid.</p>
+      <p>Verified two-field HLA among all input rows · <b>{{ ratio(h.valid_rows, h.input_rows) }}</b>.</p>
+      <p>Allele and locus shares use only verified rows, including those with invalid values in other fields.
+      {% if h.other %}The chart groups alleles below the top 15 as <i>Other alleles</i>. Ties follow allele name order.{% endif %}</p>
     </div>
-    {{ chart("hla_distribution", "Top verified two-field alleles and remaining alleles") }}
+    {{ chart("hla_distribution", "HLA coverage across all input rows and allele shares among verified rows") }}
   </div>
   <p>Share of verified rows by locus</p>
   {% if h.valid_rows %}
@@ -198,9 +199,10 @@ and printed reports always show all splits.</p>
   {{ heading("flow") }}
   <p>Eligible positive triplets per input row · <b>{{ ratio(flow.positive_triplets, flow.input_rows) }}</b>.
   Eligible rows with the same normalized CDR3β, epitope and two-field HLA contribute one triplet.</p>
-  {{ chart("cleaning_flow", "User rows remaining after each positive eligibility rule") }}
-  <p>Each row is removed at its first exclusion. All hits include earlier exclusions and can overlap.
-  Multi-target exclusions use comparable positive evidence from {{ "the user and all reference files" if build else "the user table" }}.
+  {{ chart("cleaning_flow", "First exclusions and remaining rows at each step. Bars show the share of input rows remaining.") }}
+  <p><b>First exclusions</b> count only rows removed at this step. Subtract them from the previous
+  remaining count. <b>All hits</b> include rows removed earlier, so the same row can appear at several steps.</p>
+  <p>Multi-target exclusions use comparable positive evidence from {{ "the user and all reference files" if build else "the user table" }}.
   Label conflicts use the complete user table before these steps.</p>
   <div class="scroll"><table>
     <thead><tr><th>Exclusion</th><th>First exclusions</th><th>Remaining</th><th>All hits</th></tr></thead>
@@ -210,7 +212,8 @@ and printed reports always show all splits.</p>
     {% endfor %}
   </table></div>
   {{ distribution("All positive exclusion codes", flow.reason_counts, flow.input_rows, "Reason") }}
-  <p><b>Eligible donor rows · {{ ratio(flow.donor_rows, flow.input_rows) }}</b> after donor triplet deduplication.
+  <p>Donor eligibility is assessed separately.
+  <b>Eligible donor rows · {{ ratio(flow.donor_rows, flow.input_rows) }}</b> after donor triplet deduplication.
   <b>Distinct donors · {{ "{:,}".format(flow.distinct_donors) }}</b> normalized CDR3β sequences among those rows.
   Donors can have a different original peptide length or lack a verified target HLA. Eligibility does not imply use.</p>
 </section>
@@ -221,8 +224,10 @@ and printed reports always show all splits.</p>
   <div class="comparison">
     <div>
       {{ heading("splits") }}
-      <p>The three CSVs contain <b>{{ "{:,}".format(summary.total_positives) }} positive triplets</b>.
-      Each bar shows one split’s share of that total. Each positive has one generated presumed negative
+      <p>The three CSVs contain <b>{{ "{:,}".format(summary.splits.values() | sum(attribute="rows")) }} rows</b>,
+      including <b>{{ "{:,}".format(summary.total_positives) }} positive triplets</b>.</p>
+      <p>Bars show each split’s share of all positives. Vertical lines mark the targets.
+      Each positive has one generated presumed negative
       with the same epitope and HLA. The paired ratio does not estimate binding prevalence.</p>
     </div>
     {{ chart("split_summary", "Actual and target shares of all positives, exported rows and distinct values") }}
