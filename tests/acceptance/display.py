@@ -186,6 +186,15 @@ def build_page(rows, s, prose, sections):
     assert 'alt="Positive triplets per epitope by within-split rank' in sections["abundance"]
     assert "Both axes use logarithmic scales" in sections["abundance"]
     assert sections["abundance"].count("<th>Distinct epitopes / split epitopes</th>") == 3, "HTML abundance"
+    assert 'alt="Distinct shared sequences' in sections["overlap"]
+    assert 'alt="Minimum edits from each distinct test sequence' in sections["distance"]
+    assert sections["overlap"].count("<th>Shared sequences</th><th>One-edit pairs</th>") == 2, "HTML overlap"
+    assert sections["distance"].count("<th>Target</th><th>Edits</th><th>Queries / available queries</th>") == 2
+    assert "<th>Rows / presumed negatives</th>" in sections["donors"]
+    assert "<th>Distinct donors / donors used</th>" in sections["reuse"], "HTML reuse"
+    assert "<th>Also positive / donors used</th>" in sections["reuse"]
+    for key in ("overlap", "distance"):
+        assert "data-split=" not in sections[key]
     prose("splits", num(sum(g["rows"] for g in s["split_summary"]["splits"].values())), num(total))
     prose("abundance", 1, 10, 10, metric(a["train"]["top_1"]), metric(a["external_test"]["singletons"]))
     train = ov["epitope"]["intersection"]["train"]
@@ -194,7 +203,7 @@ def build_page(rows, s, prose, sections):
     prose("distance", ratio(i["counts"]["0"], i["denominator"]), 2, ratio(x["counts"].get("2", 0), x["denominator"]))
     tiers = s["donor_distribution"]["train"]
     prose("donors", 0, 4, ratio(tiers["counts"]["4"], tiers["denominator"]), 1, 2, 4, 2, 1, 1)
-    prose("reuse", metric(s["donor_reuse"]["external_test"]["positive_overlap"]))
+    prose("reuse", "04", "09", metric(s["donor_reuse"]["external_test"]["positive_overlap"]))
     prose("lengths", *(len(h["counts"]) for h in s["positive_negative_cdr3_length"]["train"].values()))
 
 

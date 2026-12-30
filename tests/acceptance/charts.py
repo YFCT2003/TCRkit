@@ -202,13 +202,16 @@ def check_fit(field, info, fig, root, labels, result, groups):
             points(ax, artist, node, xy[idx])
 
 
-def heatmap(name, s):
+def heatmap(name, s, root, fig):
     labels = []
+    shades = []
 
     def cells(hist, keys, fractions=False):
         total = hist["denominator"]
         for k in keys:
             count = hist["counts"].get(str(k), 0)
+            if name != "positive_negative_cdr3_length":
+                shades.append(count / total)
             if fractions:
                 labels.append(ratio(count, total))
             else:
@@ -218,12 +221,16 @@ def heatmap(name, s):
         refs = s["sequence_overlap"]["references"]
         sources = LABELS.copy()
         sources.update({k: f"Ref {i}" for i, k in enumerate(refs, 1)})
-        for f, title in zip(FIELDS, ("CDR3β", "Epitope")):
+        for f, title in zip(FIELDS, ("a   CDR3β", "b   Epitope")):
             if name == "sequence_overlap":
                 matrix = s[name][f]["intersection"]
                 labels.extend(list(sources.values()) * 2)
-                labels.extend(num(matrix[a][b]) for a in sources for b in sources)
-                labels.append(title)
+                peak = max(matrix[a][a] for a in sources)
+                for a in sources:
+                    for b in sources:
+                        labels.append(num(matrix[a][b]))
+                        shades.append(np.log1p(matrix[a][b]) / np.log1p(peak))
+                labels.append(f"{title}   ·   0–{peak:,}")
             else:
                 histograms = s[name][f]
                 keys = sorted({k for group in histograms.values() for h in group.values() for k in h["counts"]}, key=int)
@@ -248,6 +255,18 @@ def heatmap(name, s):
             labels.append((f"{k:,} use" + ("s" if k != 1 else "")) if reuse else f"Tier {k}")
         for hist in groups:
             cells(hist, keys, True)
+    if shades:
+        # Check the actual SVG fills in cell order, including the two independent log scales.
+        paths = [p for p in root.findall(".//{*}path") if p.get("clip-path")]
+        cells = [t for ax in fig.axes for t in ax.texts if t.get_gid()]
+        for path, share, cell in zip(paths, shades, cells, strict=True):
+            points = np.array(re.findall(r"[ML] ([\d.-]+) ([\d.-]+)", path.get("d")), float)
+            centre = pixels(cell.axes, [cell.get_position()])[0]
+            np.testing.assert_allclose(points[[0, 2]].mean(axis=0), centre, atol=1e-5, rtol=0)
+            rgb = re.search(r"fill: (#[0-9a-f]+)", path.get("style"))[1]
+            expected = [np.interp(share, [0, .5, 1], channel)
+                        for channel in zip((242, 246, 248), (129, 190, 208), (21, 82, 115))]
+            np.testing.assert_allclose(np.array(to_rgb(rgb)) * 255, expected, atol=1.5)
     return labels
 
 
@@ -312,8 +331,11 @@ def build_chart(name, fig, root, labels, s, result, groups):
             assert all(ax.bbox.contains(*ax.transData.transform(point)) for point in ends)
         match_labels(labels[-len(metrics):], metrics)
     else:
-        expected = heatmap(name, s)
+        expected = heatmap(name, s, root, fig)
         match_labels(labels[:len(expected)], expected)
+        if name != "positive_negative_cdr3_length":
+            scale = "log(1 + count)" if name == "sequence_overlap" else "0–100%"
+            assert scale in labels[len(expected) + 1]
         rest = labels[len(expected)+2:]
         if name.startswith("donor"):
             tail = []
@@ -322,6 +344,13 @@ def build_chart(name, fig, root, labels, s, result, groups):
                 if name == "donor_reuse":
                     tail.extend([num(group["max_uses"]), metric(group["positive_overlap"])])
             match_labels(rest[:len(tail)], tail)
+            if name == "donor_reuse":
+                assert rest[len(tail):] == ["Maximum uses", "Also positive in split"]
         if name in ("nearest_distance", "sequence_overlap"):
+            if name == "nearest_distance":
+                for title in ("a   CDR3β", "b   Epitope"):
+                    assert title in rest
+                for label in ("Query → Target", "n", "Minimum edits"):
+                    assert rest.count(label) == 2
             for i, ref in enumerate(s["files"][1:], 1):
-                assert f"Ref {i} · {ref['filename']}" in rest
+                assert f"Ref {i} · {ref['filename']}" in "".join(rest)

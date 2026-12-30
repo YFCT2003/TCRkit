@@ -125,9 +125,11 @@ tr:target td { background:#fff1cf }
   h2 { font-size:16pt }
   h3, figure, figure .scroll, p, table, .scroll, details { margin:4pt 0 }
   summary { padding:2pt 0 }
+  #cdr3 summary { overflow-wrap:anywhere }
   .scroll, details { overflow:visible; background:white }
   details p { padding:0 }
   figure img { min-width:0; max-height:128mm; object-fit:contain }
+  #distance figure img { max-height:205mm }
   table { font-size:9pt; line-height:1.2 }
   td, th { padding:1.5pt 3pt; overflow-wrap:normal }
   thead { break-after:avoid }

@@ -9,9 +9,11 @@ import pytest
 from rapidfuzz import process
 from rapidfuzz.distance.Levenshtein import distance
 
+from acceptance import run, verify_build
 from baseline_cases import write_case
 from test_build_report import read_report
 from tcrkit.cli import main
+from tcrkit.reporting.figures import _nearest_distance
 from tcrkit.reporting.sequences import nearest_distribution, sequence_statistics
 
 
@@ -57,6 +59,49 @@ def svg_text(out, name):
     root = ElementTree.parse(out / f"report/figures/{name}.svg")
     return {g.get("id").removeprefix(name + "-"): [t.text for t in g.findall(".//{*}text")]
             for g in root.findall(".//{*}g[@id]")}
+
+
+def test_missing_target_is_not_a_zero_hit():
+    # Exercise the rendering boundary separately. The CLI rejects an entirely missing field.
+    targets = {"train": nearest_distribution(["AAA"], ["CCC"]),
+               "reference_1": nearest_distribution(["AAA"], [])}
+    groups = dict(internal_test=targets, external_test=targets)
+    fig = _nearest_distance(dict(cdr3b=groups, epitope=groups), {"reference_1": {"filename": "ref.csv"}})
+    for ax in fig.axes:
+        labels = [t.get_text() for t in ax.texts]
+        assert labels.count("No comparable target") == 2
+        assert labels.count("0\n0.00%") == 4
+
+
+def test_partial_references(tmp_path, capsys):
+    args = write_case(tmp_path / "inputs", "two")
+    # Two equally near epitopes, one repeated. Initially no comparable receptors.
+    second = tmp_path / "inputs/b/train.csv"
+    second.write_text(
+        "TRB_CDR3,Epitope,binding\n,GILGFVFT,0\nXXX,GILGFVFT,\n,GILGFVFTLA,\n", encoding="utf-8")
+    rejected = tmp_path / "rejected"
+    assert main([*args, "--report", "--out", str(rejected)]) != 0
+    assert "no comparable CDR3B" in capsys.readouterr().err and not rejected.exists()
+    with second.open("a", encoding="utf-8") as stream:
+        stream.write("CASSLGEQYF,,0\n")
+    third = tmp_path / ("W" * 82 + "&ref.csv")
+    third.write_text("c,e\nCASSLGEQYF,?\n,SLYNTVATL\n", encoding="utf-8")
+    args.extend(["--ref", str(third), "--cdr3b", "c", "--epitope", "e"])
+    plain = run(args, tmp_path / "plain")
+    reported = run([*args, "--report"], tmp_path / "reported")
+    stats = verify_build(args, plain, reported)
+    ov = stats["sequence_overlap"]
+    assert ov["cdr3b"]["intersection"]["reference_2"]["reference_2"] == 1
+    assert ov["cdr3b"]["intersection"]["reference_2"]["reference_3"] == 1
+    assert ov["epitope"]["intersection"]["reference_2"]["reference_2"] == 2
+    assert {"left": "internal_test", "right": "reference_2", "count": 2} in ov["epitope"]["one_edit_pairs"]
+    near = stats["nearest_distance"]
+    assert near["epitope"]["internal_test"]["reference_2"]["counts"] == {"0": 0, "1": 1}
+    assert near["epitope"]["internal_test"]["reference_3"]["denominator"] == 1
+    for name in ("sequence_overlap", "nearest_distance"):
+        fig = reported.figures[name]
+        for line in fig.texts:
+            assert line.get_window_extent().x1 <= fig.bbox.x1
 
 
 def test_sequence_panels_from_checked_csv_and_separate_references(tmp_path):

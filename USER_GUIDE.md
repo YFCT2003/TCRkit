@@ -360,13 +360,21 @@ The exported CSVs contain the actual sequences.
   ranks. Both axes use logarithmic scales. Top 1 and Top 10 shares use all
   positive triplets in the split. Singleton shares and the exact frequencies
   in the expandable tables use distinct epitopes in that split.
-- **7–8 · Overlap and distance.** Two heatmaps share one SVG. Exact intersections
-  and one-edit pairs count different things. Each distinct test sequence contributes
-  one nearest distance per target. Both labels count, as do all comparable
-  reference sequences. Unused donors remain covered by the isolation checks.
-- **9–11 · Presumed negatives.** Tiers count pairings, reuse counts distinct
-  used donors and length profiles count rows by label. Repeated donors carry
-  more weight in row counts. A tier cannot establish biological nonbinding.
+- **7 · Sequence overlap.** Each panel counts distinct sequences. The diagonal
+  gives each source's size. Other cells give exact intersections. Shading scales
+  with log(1 + count) up to each panel's maximum. The table separately counts
+  pairs exactly one edit apart. Two such neighbours contribute two pairs.
+- **8 · Nearest edit distance.** Each distinct test query contributes one minimum
+  per target (training or a numbered reference), even for tied neighbours.
+  Shading shows the percentage of queries in that direction. Both figures use
+  both exported labels and all comparable reference sequences, including negative
+  and unlabelled rows. CDR3β and epitopes are deduplicated independently.
+  Isolation checks also cover unused donors.
+- **9–11 · Presumed negatives.** Tier shares count all presumed negative rows
+  in each split. Reuse shares count distinct donor CDR3β sequences actually
+  used in that split. The same denominator applies to the share also found in
+  its positives. Section 04 includes eligible donors even if unused. Length
+  profiles count rows by label. A tier cannot establish biological nonbinding.
 - **12–13 · UMAP.** Each map fits the full distinct union from both labels in
   the three CSVs. Receptor 2-mer frequencies lose global order. Peptide features
   retain all nine positions. A shared peptide has one point and is highlighted

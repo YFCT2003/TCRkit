@@ -3,7 +3,6 @@ import re
 from collections.abc import Iterator
 from io import BytesIO
 from math import log1p
-from textwrap import wrap
 
 from matplotlib import rc_context
 from matplotlib.colors import LinearSegmentedColormap
@@ -311,7 +310,9 @@ def _sequence_figure(title, caption, references, width, body_height):
     legend = []
     for i, (key, file) in enumerate(references.items(), 1):
         labels[key] = f"Ref {i}"
-        legend.extend(wrap(f"Ref {i} · {file['filename']}", width=80))
+        # Keep the reference number with the filename, even for long unbroken names.
+        entry = f"Ref {i} · {file['filename']}"
+        legend.extend(entry[j:j + 62] for j in range(0, len(entry), 62))
     height = body_height + .23 * len(legend) + .15
     fig = _canvas(height, width)
     fig.text(.03, 1 - .32 / height, title, fontsize=11, weight="bold")
@@ -322,18 +323,21 @@ def _sequence_figure(title, caption, references, width, body_height):
     return fig, labels
 
 
-def _cell(ax, x, y, value, text, key):
+def _cell(ax, x, y, value, text, key, *, color=None):
     ax.add_patch(Rectangle((x - .5, y - .5), 1, 1, facecolor=HEAT(float(value)),
                            edgecolor="white", linewidth=.8))
-    ax.text(x, y, text, ha="center", va="center", fontsize=DETAIL_SIZE,
-            color="white" if value > .70 else INK, gid=key)
+    # Midtones in HEAT need black before the background is dark enough for white.
+    if color is None:
+        color = INK if value < .68 else "black" if value < .8 else "white"
+    ax.text(x, y, text, ha="center", va="center", fontsize=DETAIL_SIZE, color=color, gid=key)
 
 
 def _sequence_overlap(stats: dict) -> Figure:
     size = len(stats["cdr3b"]["intersection"])
-    width = max(9, 2.3 + 1.34 * size)
+    width = max(9, 2.3 + 1.1 * size)
     fig, labels = _sequence_figure(
-        "Shared sequences", "Distinct matches. Diagonals show set sizes. Shading uses a log scale per panel.",
+        "Distinct shared sequences",
+        "Diagonals show set sizes. Darker cells indicate more exact matches on a separate log(1 + count) scale per panel.",
         stats["references"], width, 1.5 + .44 * size)
     height = fig.get_figheight() / UNIT
     for i, (field, title) in enumerate(FIELDS.items()):
@@ -350,7 +354,7 @@ def _sequence_overlap(stats: dict) -> Figure:
         for ticks in (ax.get_xticklabels(), ax.get_yticklabels()):
             for tick, key in zip(ticks, labels, strict=True):
                 tick.set_color(SPLIT_COLORS.get(key, MUTED))
-        ax.set_title(title, weight="bold", pad=10, color=INK)
+        ax.set_title(f"{'ab'[i]}   {title}   ·   0–{peak:,}", weight="bold", pad=8, color=INK)
         for y, left_key in enumerate(matrix):
             for x, right_key in enumerate(matrix):
                 count = matrix[left_key][right_key]
@@ -363,17 +367,18 @@ def _nearest_distance(stats: dict, references: dict) -> Figure:
     bins = {field: sorted({int(d) for targets in groups.values()
                            for hist in targets.values() for d in hist["counts"]})
             for field, groups in stats.items()}
-    width = max(9, 2.75 + .7 * max(map(len, bins.values())))
+    width = max(9, 2.75 + .68 * max(map(len, bins.values())))
     rows = 2 * (1 + len(references))
     panel = .76 + .49 * rows
     fig, labels = _sequence_figure(
         "Nearest Levenshtein distance",
-        "Each cell shows the count and share of distinct queries at that minimum edit distance.",
+        "n = distinct test queries with a comparable target. Darker cells indicate a larger share of n (0–100%).",
         references, width, .75 + 2 * panel)
     height = fig.get_figheight() / UNIT
     for i, (field, title) in enumerate(FIELDS.items()):
         top = .75 + i * panel
-        fig.text(.03, 1 - (top + .15) / height, title, fontsize=9, weight="bold")
+        fig.text(.03, 1 - (top + .15) / height, f"{'ab'[i]}   {title}", fontsize=9, weight="bold")
+        fig.text(.5 + 1.125 / width, 1 - (top + .15) / height, "Minimum edits", ha="center", color=MUTED)
         fig.text(.03, 1 - (top + .43) / height, "Query → Target", color=MUTED)
         fig.text(2.38 / width, 1 - (top + .43) / height, "n", ha="right", color=MUTED)
         ax = fig.add_axes([2.5 / width, 1 - (top + .54 + .49 * rows) / height,
@@ -397,7 +402,8 @@ def _nearest_distance(stats: dict, references: dict) -> Figure:
                         share = count / n
                         _cell(ax, x, y, share, f"{count:,}\n{share:.2%}", f"{field}-{query}-{target}-{d}")
                 else:
-                    ax.text(.5, y, EMPTY, ha="center", va="center", transform=ax.get_yaxis_transform())
+                    ax.text(.5, y, "No comparable target", ha="center", va="center",
+                            color=MUTED, transform=ax.get_yaxis_transform())
                 y += 1
     return fig
 
@@ -405,13 +411,13 @@ def _nearest_distance(stats: dict, references: dict) -> Figure:
 def _donor_shares(stats: dict, *, reuse: bool) -> Figure:
     """Align each tier or observed use count across the three splits."""
     if reuse:
-        title = "Uses per donor"
-        caption = "Each distinct CDR3β used in presumed negatives counts once within its split."
+        title = "Uses per distinct donor CDR3β"
+        caption = "Darker cells indicate a larger share of distinct donors used in the split’s presumed negatives (0–100%)."
         groups = {name: group["distribution"] for name, group in stats.items()}
         prefix = "uses"
     else:
         title = "Donor tiers by split"
-        caption = "Each presumed negative counts once, including repeat uses of the same donor."
+        caption = "Darker cells indicate a larger share of presumed negative rows in the split (0–100%). Repeat uses count each time."
         groups = stats
         prefix = "tier"
     bins = sorted({int(k) for group in groups.values() for k in group["counts"]})
@@ -444,7 +450,7 @@ def _donor_shares(stats: dict, *, reuse: bool) -> Figure:
                      ha="center", gid=f"overlap-{name}", fontsize=DETAIL_SIZE)
     if reuse:
         fig.text(.03, .61 / height, "Maximum uses", color=MUTED)
-        fig.text(.03, .26 / height, "Also positive", color=MUTED)
+        fig.text(.03, .26 / height, "Also positive in split", color=MUTED)
     return fig
 
 
@@ -481,7 +487,8 @@ def _label_lengths(stats: dict, task_range: list[int]) -> Figure:
             if n:
                 for x, length in enumerate(lengths):
                     count = hist["counts"].get(str(length), 0)
-                    _cell(ax, x, y, count / n, f"{count:,}\n{count / n:.2%}", f"{key}-{name}-{length}")
+                    _cell(ax, x, y, count / n, f"{count:,}\n{count / n:.2%}", f"{key}-{name}-{length}",
+                          color="white" if count / n > .70 else INK)
             else:
                 ax.text(.5, y, EMPTY, ha="center", va="center", transform=ax.get_yaxis_transform())
     return fig

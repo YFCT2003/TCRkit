@@ -118,7 +118,11 @@ def test_used_donors_and_labels_from_the_checked_pairs(tmp_path, monkeypatch):
 def test_donor_figures_and_page_by_split(tmp_path):
     out = tmp_path / "out"
     assert main([*donor_case(tmp_path, True), "--report", "--out", str(out)]) == 0
-    stats, page, _ = read_report(out)
+    stats, page, labels = read_report(out)
+    for name in ("donor_distribution", "donor_reuse"):
+        assert any("0–100%" in line for line in labels[name])
+    assert "Also positive in split" in labels["donor_reuse"]
+    assert "eligible donors" in page.split('<section id="reuse">')[1].split("</section>")[0]
     cells = {}
     for name in ("donor_distribution", "donor_reuse", "positive_negative_cdr3_length"):
         svg = ElementTree.parse(out / f"report/figures/{name}.svg")
