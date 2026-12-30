@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 
 import numpy as np
 import pytest
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from baseline_cases import write_case
 from test_build_report import read_report
@@ -81,6 +82,31 @@ def expected_matrix(field, sequences):
         pairs = Counter(zip(seq, seq[1:]))
         matrix.append([pairs[a, b] / (len(seq) - 1) for a in AA for b in AA])
     return matrix
+
+
+@pytest.mark.parametrize("field", ["cdr3b", "epitope"])
+def test_equal_units_and_visible_points(field):
+    xy = np.array([[-12., 3.], [4., 2.], [18., 5.], [0., 4.]])
+    if field == "epitope":
+        xy = xy[:, ::-1]
+    members = dict(zip(SPLITS, np.eye(3, 4, dtype=bool)))
+    members["train"][3] = True
+    members["internal_test"][3] = field == "epitope"
+    shared = np.sum(list(members.values()), axis=0) > 1
+    info = {"split_sizes": {k: int(v.sum()) for k, v in members.items()}, "shared": int(shared.sum())}
+    fig = figures.umap_figure(field, embeddings.Projection(info, members, shared, xy.copy()))
+    FigureCanvasAgg(fig).draw()
+    assert len(fig.axes) == 4
+    assert len({(ax.get_xlim(), ax.get_ylim()) for ax in fig.axes}) == 1
+    for ax in fig.axes:
+        origin, x, y = ax.transData.transform([(0, 0), (1, 0), (0, 1)])
+        assert np.linalg.norm(x - origin) == pytest.approx(np.linalg.norm(y - origin), rel=1e-12)
+        for artist in ax.collections:
+            centers = ax.transData.transform(artist.get_offsets())
+            marker = artist.get_paths()[0].get_extents()
+            size = np.sqrt(artist.get_sizes()[0]) * fig.dpi / 72
+            assert np.all(centers + marker.min * size >= ax.bbox.min)
+            assert np.all(centers + marker.max * size <= ax.bbox.max)
 
 
 def check_views(fig, groups, ordered, xy, svg):

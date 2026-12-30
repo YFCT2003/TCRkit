@@ -560,6 +560,14 @@ def umap_figure(field: str, projection: Projection) -> Figure:
     for ax in axes:
         ax.tick_params(labelsize=6.5)
         ax.margins(.07)
+        ax.set_aspect("equal")
+    # Expand the shorter dimension so equal units still fill the shared panel boxes.
+    overview = axes[0]
+    limits, box = overview.viewLim, overview.bbox
+    units = max(limits.width / box.width, limits.height / box.height)
+    x, y = limits.get_points().mean(axis=0)
+    dx, dy = units * box.width / 2, units * box.height / 2
+    overview.set(xlim=(x - dx, x + dx), ylim=(y - dy, y + dy))
     return fig
 
 

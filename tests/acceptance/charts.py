@@ -190,6 +190,8 @@ def check_fit(field, info, fig, root, labels, result, groups):
         panels[key] = {"background": set(ordered) - group, key: group}
     assert len({(ax.get_xlim(), ax.get_ylim()) for ax in fig.axes}) == 1
     for ax, (view, layers) in zip(fig.axes, panels.items(), strict=True):
+        origin, x, y = pixels(ax, [(0, 0), (1, 0), (0, 1)])
+        np.testing.assert_allclose(x[0] - origin[0], origin[1] - y[1], rtol=1e-12)
         title = (f"Overview  ·  {n:,} points" if view == "overview"
                  else f"{LABELS[view]}  ·  {ratio(len(groups[view]), n)}")
         assert title in labels
