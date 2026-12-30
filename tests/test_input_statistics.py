@@ -95,7 +95,7 @@ def test_only_a_second_positive_target_removes_both_roles(tmp_path, label):
     assert "used_donors" not in flow
 
 
-def test_file_order_and_sequence_lengths_use_all_rows_before_filtering(tmp_path):
+def test_file_order_and_distinct_cdr3_and_epitope_populations(tmp_path):
     user = user_csv(
         tmp_path,
         " as sl gqet ,GIL GFVFTL,A0201,1,TRB,Homo_sapiens",
@@ -136,8 +136,10 @@ def test_file_order_and_sequence_lengths_use_all_rows_before_filtering(tmp_path)
         "cdr3_internal_stop": 1, "cdr3_unresolved_residue": 1,
     }
     assert stats["cdr3_length"] == {
-        "valid_rows": 3, "before": {"4": 1, "8": 1, "10": 1},
-        "after": {"4": 1, "10": 2}, "task_range": [10, 20], "in_range": 2,
+        "valid_rows": 3, "task_range": [10, 20], "in_range": 2,
+        "valid_input": {"denominator": 2, "counts": {"10": 2}, "fractions": {"10": 1.0}},
+        "eligible_positives": {"denominator": 1, "counts": {"10": 1}, "fractions": {"10": 1.0}},
+        "valid_missing_species": 0, "eligible_missing_species": 0,
     }
     assert stats["epitope_length"] == {
         "valid_rows": 4, "counts": {"4": 2, "9": 2}, "task_length": 9, "in_range": 2,
@@ -145,6 +147,28 @@ def test_file_order_and_sequence_lengths_use_all_rows_before_filtering(tmp_path)
                             "epitope_nonstandard_residue": 1},
     }
     assert stats["species"] == {"mapped": True, "human": 3, "other": 2, "missing": 2}
+
+
+def test_normalized_lengths_union_and_independent_denominators(tmp_path):
+    stats = report(user_csv(
+        tmp_path,
+        "ASSLGQET,GILGFVFTL,A0201,1,,human",
+        "CASSLGQETF,GILGFVFTL,A0201,1,,Homo sapiens",
+        "CASSLGQETF,GILGFVFTL,B0702,1,,9606",
+        "CASS,AAAA,,0,,human",
+        "C" + "A" * 20 + ",AAAA,,0,,human",
+        "CASSRRRRRRF,GILGFVFTL,A0201,1,,  ",
+        "CASSYYYYYYF,GILGFVFTL,A0201,1,,mouse",
+        "XXX,GILGFVFTL,A0201,1,,",
+    ))
+    c = stats["cdr3_length"]
+    assert c["valid_rows"] == 7 and c["in_range"] == 5
+    assert c["valid_missing_species"] == c["eligible_missing_species"] == 1
+    assert c["valid_input"] == dict(denominator=5, counts={"4": 1, "10": 3, "11": 0, "21": 1},
+                                     fractions={"4": 1/5, "10": 3/5, "11": 0, "21": 1/5})
+    assert c["eligible_positives"] == dict(denominator=3, counts={"4": 0, "10": 2, "11": 1, "21": 0},
+                                            fractions={"4": 0, "10": 2/3, "11": 1/3, "21": 0})
+    assert stats["cleaning"]["positive_triplets"] == 3
 
 
 def test_hla_top_15_breaks_ties_by_two_field_name_and_keeps_other_loci(tmp_path):
@@ -183,7 +207,9 @@ def test_no_valid_values_and_unmapped_species(tmp_path):
     stats = report(user_csv(tmp_path, "XXX,XX,,0,,human", species=False))
     assert stats["species"] == {"mapped": False}
     assert stats["cdr3_length"]["valid_rows"] == stats["epitope_length"]["valid_rows"] == 0
-    assert stats["cdr3_length"]["before"] == stats["cdr3_length"]["after"] == {}
+    c = stats["cdr3_length"]
+    assert c["valid_input"] == c["eligible_positives"] == dict(denominator=0, counts={}, fractions={})
+    assert c["valid_missing_species"] is c["eligible_missing_species"] is None
     assert stats["epitope_length"]["counts"] == {}
     assert stats["hla"]["top_15"] == []
     assert stats["hla"]["other"] == 0

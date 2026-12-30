@@ -329,8 +329,18 @@ The exported CSVs contain the actual sequences.
 
 ### Reading the figures
 
-- **1–4 · Input and eligibility.** Lengths count valid user rows before task
-  filters. Each row leaves the funnel at its first exclusion. All hits can
+- **1 · Receptor length.** Compare normalized CDR3β lengths as percentages
+  within each group. With `--species`, the input group counts valid CDR3β rows
+  explicitly marked human. Without it, all valid CDR3β rows count. Both cases
+  include repeats, both labels and lengths outside 10–20 aa. The second group
+  counts each eligible positive triplet once. Blank species can pass eligibility
+  even though they are excluded from the human input group. Differences reflect
+  filtering and deduplication together. Expand the table for exact counts.
+  In `summary.json`, `cdr3_length.valid_input` and `cdr3_length.eligible_positives`
+  replace `before` and `after`. Each has its own denominator, counts and fractions.
+  A zero denominator gives no percentage.
+- **2–4 · Input and eligibility.** Epitope lengths count valid epitope rows
+  before task filters. Each row leaves the funnel at its first exclusion. All hits can
   overlap. The final count uses distinct eligible positive triplets. Donor
   eligibility is separate. With zero positives, follow the link to the step
   that removed the last row. Inspection omits reference evidence and runs no

@@ -65,45 +65,85 @@ def _figure(title: str, caption: str, count: int, total: int, height: float) -> 
     return fig
 
 
-def _lengths(stats: dict, *, receptor: bool) -> Figure:
-    if receptor:
-        low, high = stats["task_range"]
-        title = f"CDR3β length  ·  {low}–{high} aa after padding"
-        caption = "Valid user rows by length before and after padding. Shading marks the target range."
-        series = [("Before", stats["before"], LIGHT_BLUE), ("After", stats["after"], DARK_BLUE)]
-    else:
-        low = high = stats["task_length"]
-        title = f"Epitope length  ·  {low}-mers"
-        caption = "Valid user rows by peptide length before filtering. Shading marks the target length."
-        series = [("Input", stats["counts"], LIGHT_BLUE)]
+def _cdr3_lengths(stats: dict, mapped: bool) -> Figure:
+    low, high = stats["task_range"]
+    label = "Human input rows with valid CDR3β" if mapped else "Valid input rows"
+    groups = [(label, stats["valid_input"], LIGHT_BLUE),
+              ("Eligible positive triplets", stats["eligible_positives"], DARK_BLUE)]
+    fig = _canvas(3.6)
+    fig.text(.03, .91, "CDR3β length by group", fontsize=11, weight="bold")
+    counts = stats["valid_input"]["counts"]
+    if not counts:
+        fig.text(.5, .52, EMPTY, color=MUTED, ha="center")
+        fig.text(.5, .43, f"{label} and eligible positive triplets", color=MUTED, ha="center")
+        return fig
+
+    # Both profiles share the observed categories, even when only one group has data.
+    lengths = sorted(counts, key=int)
+    ax = fig.add_axes([.095, .19, .88, .56])
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color=GRID)
+    within = [i for i, k in enumerate(lengths) if low <= int(k) <= high]
+    if within:
+        ax.axvspan(within[0] - .5, within[-1] + .5, color="#edf4f9", linewidth=0, zorder=0)
+    note = f"Shaded range  ·  {low}–{high} aa" if within else f"No lengths in {low}–{high} aa"
+    below = sum(n for k, n in counts.items() if int(k) < low)
+    above = sum(n for k, n in counts.items() if int(k) > high)
+    if below or above:
+        note += f"     Input rows below  {below:,}  ·  above  {above:,}"
+    fig.text(.97, .91, note, color=MUTED, ha="right")
+    handles = []
+    paired = all(d["denominator"] for _, d, _ in groups)
+    for j, (name, profile, color) in enumerate(groups):
+        if not profile["denominator"]:
+            handles.append(Rectangle((0, 0), 0, 0, color="none", label=f"{name}  ·  {EMPTY}"))
+            continue
+        offset = (j - .5) * .42 if paired else 0
+        values = [100 * profile["fractions"][k] for k in lengths]
+        bars = ax.bar([i + offset for i in range(len(lengths))], values, width=.38, color=color,
+                      label=f"{name} (n = {profile['denominator']:,})")
+        handles.append(bars)
+    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, 1.02), ncol=2,
+              frameon=False, handlelength=1.4)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
+    ax.set_ylim(bottom=0)
+    ax.set_ylabel("Share within group (%)")
+    stride = (len(lengths) + 31) // 32
+    ticks = list(range(0, len(lengths), stride))
+    ax.set_xticks(ticks, [lengths[i] for i in ticks])
+    margin = max(.6, (4 - len(lengths)) / 2)
+    ax.set_xlim(-margin, len(lengths) - 1 + margin)
+    ax.set_xlabel("Normalized CDR3β length (aa)", labelpad=6)
+    return fig
+
+
+def _epitope_lengths(stats: dict) -> Figure:
+    target = stats["task_length"]
+    title = f"Epitope length  ·  {target}-mers"
+    caption = "Valid user rows by peptide length before filtering. Shading marks the target length."
     fig = _figure(title, caption, stats["in_range"], stats["valid_rows"], 3.6)
     if not stats["valid_rows"]:
         return fig
 
     # Use observed categories so a single very long sequence cannot stretch the axis.
-    lengths = sorted({int(k) for _, counts, _ in series for k in counts})
+    lengths = sorted(map(int, stats["counts"]))
     ax = fig.add_axes([.11, .20, .85, .51])
     ax.set_axisbelow(True)
     ax.grid(axis="y", color=GRID)
     ax.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
     ax.yaxis.set_major_formatter("{x:,.0f}")
     for i, length in enumerate(lengths):
-        if low <= length <= high:
+        if length == target:
             ax.axvspan(i - .48, i + .48, color="#edf4f9", linewidth=0, zorder=0)
-    for j, (label, counts, color) in enumerate(series):
-        values = [counts.get(str(k), 0) for k in lengths]
-        bars = ax.bar([i + (j - .5) * .35 if receptor else i for i in range(len(lengths))],
-                      values, width=.32 if receptor else .56, label=label, color=color)
-        if not receptor:
-            for bar, k in zip(bars, lengths, strict=True):
-                if k == low:
-                    bar.set_color(DARK_BLUE)
-        if len(lengths) * len(series) <= 10:
-            ax.bar_label(bars, labels=[f"{v:,}" if v else "" for v in values], padding=3, fontsize=DETAIL_SIZE)
-    if receptor:
-        ax.legend(loc="lower right", bbox_to_anchor=(1, 1), ncol=2, frameon=False, fontsize=DETAIL_SIZE)
+    values = [stats["counts"][str(k)] for k in lengths]
+    bars = ax.bar(range(len(lengths)), values, width=.56, label="Input", color=LIGHT_BLUE)
+    for bar, k in zip(bars, lengths, strict=True):
+        if k == target:
+            bar.set_color(DARK_BLUE)
+    if len(lengths) <= 10:
+        ax.bar_label(bars, labels=[f"{v:,}" for v in values], padding=3, fontsize=DETAIL_SIZE)
     stride = (len(lengths) + 15) // 16
-    ticks = [i for i, k in enumerate(lengths) if i % stride == 0 or k in (low, high)]
+    ticks = [i for i, k in enumerate(lengths) if i % stride == 0 or k == target]
     ax.set_xticks(ticks, [str(lengths[i]) for i in ticks])
     ax.set_xlim(-.75, len(lengths) - .25)
     ax.set_ylim(bottom=0, top=ax.get_ylim()[1] * 1.18)
@@ -474,8 +514,8 @@ def umap_figure(field: str, projection: Projection) -> Figure:
 
 
 def _views(summary: dict, projections: dict[str, Projection] | None) -> Iterator[tuple[str, Figure]]:
-    yield "cdr3_length", _lengths(summary["cdr3_length"], receptor=True)
-    yield "epitope_length", _lengths(summary["epitope_length"], receptor=False)
+    yield "cdr3_length", _cdr3_lengths(summary["cdr3_length"], summary["species"]["mapped"])
+    yield "epitope_length", _epitope_lengths(summary["epitope_length"])
     yield "hla_distribution", _hla(summary["hla"])
     yield "cleaning_flow", _flow(summary["cleaning"])
     if summary["mode"] == "build":

@@ -90,11 +90,19 @@ def check_html(page, sections, s):
         assert actual == wanted, f"HTML {section} interpretation: expected {wanted}, got {actual}"
 
     c, e, h = s["cdr3_length"], s["epitope_length"], s["hla"]
+    a, b = c["valid_input"], c["eligible_positives"]
+    assert b["denominator"] == flow["positive_triplets"]
+    input_label = "Human input rows with valid CDR3β" if sp["mapped"] else "Valid input rows"
+    assert input_label in sections["cdr3"] and 'alt="Normalized CDR3β length' in sections["cdr3"]
+    assert list(a["counts"]) == list(b["counts"]) == sorted(a["counts"], key=int)
+    if a["counts"]:
+        assert f"<th>{input_label}</th><th>Eligible positive triplets</th>" in sections["cdr3"], "HTML cdr3"
+        rows["cdr3"].extend([k, ratio(a["counts"][k], a["denominator"]),
+                             ratio(b["counts"][k], b["denominator"])] for k in a["counts"])
     for name, file in zip(names, files):
         rows["cdr3"].append([name, *(ratio(k, file["rows"]) for k in file["cdr3"]["counts"].values())])
-    histogram("cdr3", user["cdr3_invalid_reasons"], n)
-    for key in ("before", "after"):
-        histogram("cdr3", c[key], c["valid_rows"])
+    for file in files:
+        histogram("cdr3", file["cdr3_invalid_reasons"], file["rows"])
     histogram("epitope", e["invalid_reasons"], n)
     histogram("epitope", e["counts"], e["valid_rows"])
     if h["valid_rows"]:
@@ -103,7 +111,10 @@ def check_html(page, sections, s):
     for step in flow["steps"]:
         rows["flow"].append([STEPS[step["step"]], num(step["excluded"]), num(step["remaining"]), num(step["all_hits"])])
     histogram("flow", flow["reason_counts"], n)
-    prose("cdr3", ratio(c["in_range"], c["valid_rows"]))
+    prose("cdr3", num(a["denominator"]), num(b["denominator"]),
+          num(c["valid_missing_species"]) if sp["mapped"] else "",
+          num(c["eligible_missing_species"]) if c["eligible_missing_species"] else "",
+          ratio(c["in_range"], c["valid_rows"]))
     prose("epitope", 9, ratio(e["in_range"], e["valid_rows"]), ratio(e["in_range"], n) if e["valid_rows"] != n else "")
     prose("hla", ratio(h["valid_rows"], n))
     prose("flow", ratio(flow["positive_triplets"], n), ratio(flow["donor_rows"], n), num(flow["distinct_donors"]))

@@ -39,6 +39,9 @@ def test_independent_acceptance(tmp_path, case):
     expected = verify_build(args, plain, reported)
     if case == "many":
         assert expected["cleaning"]["positive_triplets"] == inspected["cleaning"]["positive_triplets"] - 1
+        assert expected["cdr3_length"]["valid_input"] == inspected["cdr3_length"]["valid_input"]
+        assert inspected["cdr3_length"]["eligible_missing_species"] == 1
+        assert expected["cdr3_length"]["eligible_missing_species"] == 0
         assert expected["umap"]["epitope"]["shared"] > 0
         assert all(u["fitted"] for u in expected["umap"].values())
         assert len(reported.donors) > expected["umap"]["cdr3b"]["union_size"]
@@ -46,21 +49,30 @@ def test_independent_acceptance(tmp_path, case):
         assert expected["donor_reuse"]["train"]["max_uses"] > 1
 
 
-@pytest.mark.parametrize("case", ["empty", "ranked"])
+@pytest.mark.parametrize("case", ["empty", "ranked", "missing", "mixed"])
 def test_inspect_denominators_and_release(tmp_path, case):
     if case == "empty":
         rows = ["XXX,?,,1", ",,A*02,0"]
+    elif case == "missing":
+        rows = ["ASSLGQET,GILGFVFTL,A0201,1,"]
+    elif case == "mixed":
+        rows = ["ASSLGQET,GILGFVFTL,A0201,1,human", "CASSLGQETF,GILGFVFTL,A0201,1,9606",
+                "CASSRRRRRRF,GILGFVFTL,A0201,1,", "CASS,AAAA,,0,human"]
     else:
         rows = [f"C{'A' * i},AAAAAAAAA,A*02:{i:02d},1" for i in range(1, 40)]
         rows += ["CASSAAAAAF,AAAAAAAAA,DRB1*01:01,1", "CASSAAAAAF,AAAAAAAAA,A*02:01/B*07:02,1",
                  "CASSAAAAAF,AAAAAAAAA,DRB1*01:01/DRA*01:01,1", "CASSAAAAAF,AAAAAAAAA,A*02:99:99N,1"]
     source = tmp_path / "user.csv"
-    source.write_text("c,e,h,y\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    mapped = case in ("missing", "mixed")
+    header = "c,e,h,y,host" if mapped else "c,e,h,y"
+    source.write_text(header + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
     args = ["inspect", str(source), "--cdr3b", "c", "--epitope", "e", "--hla", "h", "--label", "y"]
+    if mapped:
+        args.extend(["--species", "host"])
     summary = verify_inspect(args, run(args, tmp_path / "inspect"))
     if case == "empty":
         assert all(summary[k]["valid_rows"] == 0 for k in ("hla", "epitope_length", "cdr3_length"))
-    else:
+    elif case == "ranked":
         assert summary["hla"]["other"] > 0
         assert summary["hla"]["invalid_reasons"]["hla_allele_not_in_release"] >= 2
 
@@ -96,6 +108,12 @@ def test_detect_corruption(tmp_path, monkeypatch):
     n = expected["files"][0]["rows"]
     reject(report / "summary.json", f'"denominator": {n}'.encode(), b'"denominator": 999',
            r"files.0.cdr3.denominator")
+    reject(report / "report.html", b"Eligible positive triplets</th>", b"Input rows</th>", "HTML cdr3")
+    bar = result.figures["cdr3_length"].axes[0].containers[0].patches[0]
+    with monkeypatch.context() as patch:
+        patch.setattr(bar, "get_height", lambda: 101)
+        with pytest.raises(AssertionError, match="cdr3_length"):
+            verify_build(args, plain, result)
     reject(report / "report.html", b"100.00%", b"99.99%", "HTML")
     reject(report / "report.html", b"Total exported samples<strong>", b"Total exported samples<strong>9", "HTML metrics")
     reject(report / "report.html", b'#flow">Eligible positive', b'#cdr3">Eligible positive', "HTML metrics")

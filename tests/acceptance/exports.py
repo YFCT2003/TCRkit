@@ -146,6 +146,8 @@ def exports(result, expected, eligible, pool, targets, evidence, refs):
                          cross_split_isolation_including_unused="passed",
                          reference_isolation_including_unused="not_required" if s == "train" else "passed")
     assert {p[1:4] for p in pairs} == eligible, "exported positive triplets"
+    positive_lengths = expected["cdr3_length"]["eligible_positives"]
+    assert positive_lengths == distribution(bins((len(p[1]) for p in pairs), map(int, positive_lengths["counts"])))
     assert sorted(pairs) == result.pairs, "positive allocation or donor pairing"
     sequences(expected, groups, refs, pools)
     expected.update(seed=42, checks="passed", min_cdr3_distance=2, min_epitope_distance=2,

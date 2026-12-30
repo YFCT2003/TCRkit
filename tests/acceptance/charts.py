@@ -3,6 +3,7 @@ import re
 from xml.etree import ElementTree
 
 import numpy as np
+from matplotlib.colors import to_rgb
 
 from .display import SECTIONS, metric, num, ratio
 from .exports import LABELS, FIELDS
@@ -37,21 +38,61 @@ def bars(root, ax, expected, horizontal=False):
 
 def input_chart(name, fig, root, labels, s):
     n = s["files"][0]["rows"]
-    if name.endswith("length"):
+    if name == "cdr3_length":
+        data = s[name]
+        first = "Human input rows with valid CDR3β" if s["species"]["mapped"] else "Valid input rows"
+        series = [(first, data["valid_input"], "#88b7d4"),
+                  ("Eligible positive triplets", data["eligible_positives"], "#155273")]
+        lengths = sorted(data["valid_input"]["counts"], key=int)
+        if not lengths:
+            assert not fig.axes and "No available data" in labels
+            return
+        ax, = fig.axes
+        assert "Share within group (%)" in labels and "Normalized CDR3β length (aa)" in labels
+        assert any("10–20 aa" in label for label in labels)
+        counts = data["valid_input"]["counts"]
+        below = sum(counts[k] for k in lengths if int(k) < 10)
+        above = sum(counts[k] for k in lengths if int(k) > 20)
+        if below or above:
+            assert any(f"Input rows below  {below:,}  ·  above  {above:,}" in label for label in labels)
+        active = [(label, d, color) for label, d, color in series if d["denominator"]]
+        assert len(ax.containers) == len(active)
+        legend = [t.get_text() for t in ax.get_legend().get_texts()]
+        assert legend == [f"{label} (n = {num(d['denominator'])})" if d["denominator"]
+                          else f"{label}  ·  No available data" for label, d, _ in series]
+        values, centers = [], []
+        for container, (label, d, color) in zip(ax.containers, active, strict=True):
+            assert f"{label} (n = {num(d['denominator'])})" in labels
+            assert sum(d["counts"].values()) == d["denominator"]
+            values.extend(100 * d["counts"][k] / d["denominator"] for k in lengths)
+            centers.append([bar.get_x() + bar.get_width()/2 for bar in container])
+            assert all(np.allclose(bar.get_facecolor()[:3], to_rgb(color)) for bar in container)
+        bars(root, ax, values)
+        np.testing.assert_allclose(np.mean(centers, axis=0), np.arange(len(lengths)), atol=1e-10)
+        if len(active) == 2:
+            assert np.all(np.array(centers[0]) < centers[1])
+        ticks = [lengths[int(x)] for x in ax.get_xticks()]
+        assert ticks and (len(lengths) > 32 or ticks == lengths)
+        match_labels(labels[:len(ticks)], ticks)
+        spans = [p.get_extents() for p in ax.patches if np.allclose(p.get_facecolor()[:3], to_rgb("#edf4f9"))]
+        shaded = [any(span.contains(*ax.transData.transform((i, .5))) for span in spans)
+                  for i in range(len(lengths))]
+        assert shaded == [10 <= int(k) <= 20 for k in lengths]
+        return
+    if name == "epitope_length":
         data = s[name]
         match_labels(labels[-1:], [ratio(data["in_range"], data["valid_rows"])])
         if not data["valid_rows"]:
             assert not fig.axes
             return
         ax, = fig.axes
-        series = [data[k] for k in (("before", "after") if name == "cdr3_length" else ("counts",))]
-        lengths = sorted(set().union(*series), key=int)
-        values = [counts.get(k, 0) for counts in series for k in lengths]
+        lengths = sorted(data["counts"], key=int)
+        values = [data["counts"][k] for k in lengths]
         bars(root, ax, values)
         ticks = [k for i, k in enumerate(lengths)
                  if i % ((len(lengths)+15)//16) == 0 or int(k) in data.get("task_range", [9])]
         match_labels(labels[:len(ticks)], ticks)
-        end = labels.index("Before") if name == "cdr3_length" else len(labels)-3
+        end = len(labels)-3
         if len(values) <= 10:
             printed = [num(k) for k in values if k]
             match_labels(labels[end-len(printed):end], printed)

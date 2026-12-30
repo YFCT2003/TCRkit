@@ -129,9 +129,32 @@ and printed reports always show all splits.</p>
 {{ part("cdr3") }}
 <section id="cdr3">
   {{ heading("cdr3") }}
-  <p>Within range after normalization among valid CDR3β rows · <b>{{ ratio(c.in_range, c.valid_rows) }}</b>.
-  Both length distributions count the same valid input rows, including repeats and both labels.</p>
-  {{ chart("cdr3_length", "CDR3β length before and after padding") }}
+  {% set inputs = c.valid_input %}
+  {% set positives = c.eligible_positives %}
+  {% set label = "Human input rows with valid CDR3β" if s.species.mapped else "Valid input rows" %}
+  <p><b>{{ label }} · {{ "{:,}".format(inputs.denominator) }}</b>. We count every valid
+  {% if s.species.mapped %}human {% endif %}CDR3β row, including repeats, regardless of label or length.
+  <b>Eligible positive triplets · {{ "{:,}".format(positives.denominator) }}</b>. We count each triplet once after filtering
+  with {{ "user and reference evidence" if build else "user evidence alone" }}. Differences reflect both filtering and deduplication.</p>
+  {% if s.species.mapped %}
+  <p>Valid CDR3β rows excluded from the human input group for missing species · {{ "{:,}".format(c.valid_missing_species) }}.
+  {% if c.eligible_missing_species %}Eligible triplets with missing species · {{ "{:,}".format(c.eligible_missing_species) }}.
+  These remain in the positive group because blank species pass the eligibility filter.{% endif %}</p>
+  {% endif %}
+  {{ chart("cdr3_length", "Normalized CDR3β length as a percentage of each group. " ~ label ~ " and eligible positive triplets.") }}
+  <details><summary>Normalized lengths and percentages within each group</summary>
+    {% if inputs.counts %}
+    <div class="scroll"><table>
+      <thead><tr><th>Length (aa)</th><th>{{ label }}</th><th>Eligible positive triplets</th></tr></thead>
+      {% for length, count in inputs.counts.items() %}
+      <tr><td>{{ length }}</td><td>{{ ratio(count, inputs.denominator) }}</td>
+        <td>{{ ratio(positives.counts[length], positives.denominator) }}</td></tr>
+      {% endfor %}
+    </table></div>
+    {% else %}<p>No available data</p>{% endif %}
+  </details>
+  <p>Within the target range after normalization across all valid CDR3β rows, regardless of species ·
+  <b>{{ ratio(c.in_range, c.valid_rows) }}</b>.</p>
   <p>The leading C heuristic preserves valid sequences starting with C and adds C and F to the ends of others.
   Trimmed sequences starting with C may miss padding. Complete sequences starting with another residue may receive extra residues.</p>
   <div class="scroll"><table>
@@ -142,9 +165,9 @@ and printed reports always show all splits.</p>
     </tr>
     {% endfor %}
   </table></div>
-  {{ distribution("Invalid CDR3β by reason", user.cdr3_invalid_reasons, user.rows, "Reason") }}
-  {{ distribution("Before padding", c.before, c.valid_rows, "Length (aa)") }}
-  {{ distribution("After padding", c.after, c.valid_rows, "Length (aa)") }}
+  {% for file in s.files %}
+  {{ distribution("Invalid CDR3β by reason · " ~ source_name(file, loop.index0), file.cdr3_invalid_reasons, file.rows, "Reason") }}
+  {% endfor %}
 </section>
 <section id="epitope">
   {{ heading("epitope") }}

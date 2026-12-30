@@ -64,13 +64,16 @@ def test_offline_report_cli_values_and_privacy(user):
     config = Path(__file__).resolve().parents[1] / "pyproject.toml"
     assert stats["version"] == tomllib.loads(config.read_text(encoding="utf-8"))["project"]["version"]
     assert stats["files"][0]["columns"]["species"] == "host"
-    assert stats["cdr3_length"]["before"] == {"8": 1, "10": 1, "11": 1}
-    assert stats["cdr3_length"]["after"] == {"10": 2, "11": 1}
+    assert stats["cdr3_length"]["valid_input"]["counts"] == {"10": 1, "11": 1}
+    assert stats["cdr3_length"]["eligible_positives"]["counts"] == {"10": 1, "11": 0}
+    assert "Human input rows with valid CDR3β (n = 2)" in figures["cdr3_length"]
+    assert "Eligible positive triplets (n = 1)" in figures["cdr3_length"]
+    assert "3 / 3 (100.00%)" in page
     assert stats["epitope_length"]["counts"] == {"4": 1, "9": 2}
     assert stats["hla"]["loci"]["counts"] == {"A": 2, "B": 1, "C": 0}
     flow = stats["cleaning"]
     assert (flow["positive_triplets"], flow["donor_rows"], flow["distinct_donors"]) == (1, 2, 2)
-    for name, value in zip(FIGURES, ["3 / 3 (100.00%)", "2 / 3 (66.67%)",
+    for name, value in zip(FIGURES[1:], ["2 / 3 (66.67%)",
                                      "3 / 4 (75.00%)", "1 / 4 (25.00%)"], strict=True):
         assert any(value in text for text in figures[name])
         assert value in page
@@ -82,6 +85,35 @@ def test_offline_report_cli_values_and_privacy(user):
         assert term in page
     for private in ("GILGFVFTL", "ASSLGQET", user.parent.name):
         assert private not in page + json.dumps(stats)
+
+
+@pytest.mark.parametrize("row, mapped, inputs, positives", [
+    (GOOD.replace("human", " "), True, 0, 1),
+    (GOOD.replace(",1,", ",0,"), True, 1, 0),
+    (GOOD.replace("human", "mouse"), True, 0, 0),
+    (GOOD.replace("human", "mouse"), False, 1, 1),
+])
+def test_length_comparison_empty_groups_and_species(user, row, mapped, inputs, positives):
+    user.write_text(HEADER + row, encoding="utf-8")
+    species = ["--species", "host"] if mapped else []
+    assert main(["inspect", str(user), *OPTIONS, *species]) == 0
+    stats, page, figures = read_report(Path("inspect"))
+    c = stats["cdr3_length"]
+    assert c["valid_input"]["denominator"] == inputs
+    assert c["eligible_positives"]["denominator"] == positives
+    section = page.split('<section id="cdr3">')[1].split("</section>")[0]
+    labels = figures["cdr3_length"]
+    assert ("Human input rows" if mapped else "Valid input rows") in section
+    assert ("Eligible triplets with missing species" in section) == (mapped and positives > 0)
+    if inputs or positives:
+        assert "Share within group (%)" in labels and "10" in labels
+        assert section.count("No available data") == (inputs + positives == 1)
+        assert "1 / 1 (100.00%)" in section
+        for key, total in [("valid_input", inputs), ("eligible_positives", positives)]:
+            assert c[key]["fractions"]["10"] == (1 if total else None)
+    else:
+        assert "No available data" in labels and "No available data" in section
+        assert "Share within group (%)" not in labels
 
 
 @pytest.mark.parametrize("row, expected, donors", [

@@ -40,16 +40,27 @@ def _length_counts(lengths: pd.Series) -> dict[str, int]:
     return {str(k): n for k, n in sorted(Counter(lengths).items())}
 
 
-def _cdr3_length(table: pd.DataFrame) -> dict:
+def _cdr3_length(table: pd.DataFrame, mapped: bool) -> dict:
     valid = table["cdr3_reason"].eq("")
-    before = table.loc[valid, "source_cdr3b"].map(lambda s: len("".join(s.split())))
-    after = table.loc[valid, "cdr3_length"]
+    eligible = table["final_positive_eligible"]
+    missing = table["source_tcr_species"].str.strip().eq("")
+    inputs = valid & ~missing & ~table["species_declared_non_human"] if mapped else valid
+    lengths = table["cdr3_length"]
+    # A retained triplet with blank species can add a length absent from human input.
+    observed = sorted(lengths[inputs | eligible].unique())
+
+    def profile(mask: pd.Series) -> dict:
+        counts = Counter(lengths[mask])
+        return _distribution({str(k): counts[k] for k in observed}, int(mask.sum()))
+
     return {
-        "valid_rows": len(after),
-        "before": _length_counts(before),
-        "after": _length_counts(after),
+        "valid_rows": int(valid.sum()),
+        "valid_input": profile(inputs),
+        "eligible_positives": profile(eligible),
+        "valid_missing_species": int((valid & missing).sum()) if mapped else None,
+        "eligible_missing_species": int((eligible & missing).sum()) if mapped else None,
         "task_range": list(defaults.CDR3_LENGTH_RANGE),
-        "in_range": int(after.between(*defaults.CDR3_LENGTH_RANGE).sum()),
+        "in_range": int(lengths[valid].between(*defaults.CDR3_LENGTH_RANGE).sum()),
     }
 
 
@@ -135,11 +146,12 @@ def input_statistics(
     """Summarize clean_user's full table and the ordered, normalized reference inputs."""
     files = [_file(user, cleaned, "user")]
     files.extend(_file(source, table, "reference") for source, table in references)
+    mapped = "species" in user.columns
     return {
         "files": files,
-        "cdr3_length": _cdr3_length(cleaned),
+        "cdr3_length": _cdr3_length(cleaned, mapped),
         "epitope_length": _epitope_length(cleaned),
         "hla": _hla(cleaned),
-        "species": _species(cleaned, "species" in user.columns),
+        "species": _species(cleaned, mapped),
         "cleaning": _cleaning(cleaned),
     }

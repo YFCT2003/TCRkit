@@ -220,11 +220,18 @@ def derive(args):
     species = dict(mapped="species" in groups[0][1])
     if species["mapped"]:
         species.update({k: sum(r.species == k for r in user) for k in ("missing", "human", "other")})
+    inputs = [len(r.cdr3b) for r in valid if not species["mapped"] or r.species == "human"]
+    positives = [len(c) for c, _, _ in eligible]
+    missing = sum(r.species == "missing" for r in valid)
+    kept_missing = sum(ok and r.species == "missing" for r, (ok, _) in zip(user, flags, strict=True))
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     expected = dict(
         mode=args[0], version=version, hla_release="3.66.0", files=files, cleaning=flow, species=species,
-        cdr3_length=dict(valid_rows=len(valid), before=bins(r.before for r in valid),
-                         after=bins(len(r.cdr3b) for r in valid), task_range=[10, 20],
+        cdr3_length=dict(valid_rows=len(valid), task_range=[10, 20],
+                         valid_input=distribution(bins(inputs, positives)),
+                         eligible_positives=distribution(bins(positives, inputs)),
+                         valid_missing_species=missing if species["mapped"] else None,
+                         eligible_missing_species=kept_missing if species["mapped"] else None,
                          in_range=sum(10 <= len(r.cdr3b) <= 20 for r in valid)),
         epitope_length=dict(valid_rows=len(lengths), counts=bins(lengths), task_length=9,
                              in_range=lengths.count(9), invalid_reasons=reasons(r.e_error for r in user)),
