@@ -14,7 +14,7 @@
 {% set modules = {
   "cdr3": ("01", "Receptor length"), "epitope": ("02", "Epitope length"),
   "hla": ("03", "HLA distribution"), "flow": ("04", "Positive eligibility"),
-  "splits": ("05", "Split sizes"), "abundance": ("06", "Epitope abundance"),
+  "splits": ("05", "Split sizes"), "abundance": ("06", "Epitope rank and abundance"),
   "overlap": ("07", "Sequence overlap"), "distance": ("08", "Nearest edit distance"),
   "donors": ("09", "Donor tiers"), "reuse": ("10", "Donor reuse"),
   "lengths": ("11", "CDR3β length by label"), "cdr3_umap": ("12", "CDR3β UMAP"),
@@ -257,9 +257,11 @@ and printed reports always show all splits.</p>
 </section>
 <section id="abundance">
   {{ heading("abundance") }}
-  <p>Each positive triplet contributes once to its normalized epitope across all HLA alleles.
-  Each point shows the fraction of that split’s distinct epitopes with the indicated positive count.</p>
-  {{ chart("epitope_abundance", "Distribution of positive triplets per epitope in each split") }}
+  <p>Within each split, we rank distinct epitopes by positive triplet count, from highest to lowest.
+  We pool HLA alleles for each normalized epitope. Ties occupy consecutive ranks.
+  Both axes use logarithmic scales. The last marker shows the number of distinct epitopes
+  and the lowest observed count.</p>
+  {{ chart("epitope_abundance", "Positive triplets per epitope by within-split rank on logarithmic axes for Train, Internal and External") }}
   <p>Top 1 and Top 10 measure the share of positives covered by the most frequent epitopes.
   Top 10 includes all epitopes when fewer than ten occur. Singletons have one positive and are counted
   as a share of distinct epitopes.</p>
@@ -279,6 +281,8 @@ and printed reports always show all splits.</p>
   of training positives. Frequent epitopes carry more weight in scores pooled across rows.</p>
   <p>In external testing, <b>{{ ratio(rare.count, rare.denominator) }}</b> of distinct epitopes
   have just one positive example each, limiting the evidence for per-epitope evaluation.</p>
+  <p>Expand a split to see how many distinct epitopes have each exact positive count and
+  what share of that split’s distinct epitopes they represent.</p>
   {% for name, group in s.epitope_abundance.items() %}
   <details data-split="{{ name }}"><summary>{{ split_labels[name] }} · {{ "{:,}".format(group.distinct_epitopes) }} distinct epitopes</summary>
     <table>

@@ -257,49 +257,52 @@ def _split_summary(stats: dict) -> Figure:
 
 def _abundance(stats: dict) -> Figure:
     fig = _canvas(4.9)
-    fig.text(.03, .93, "Epitope abundance across HLA alleles", fontsize=11, weight="bold")
-    maximum = max((int(k) for group in stats.values() for k in group["distribution"]), default=1)
-    # A common x scale keeps the panels comparable even with a long tail.
-    log_scale = maximum > 20
-    fig.text(.03, .87, "Share of distinct epitopes at each observed number of positive triplets.",
-             color=MUTED)
+    fig.text(.03, .93, "Epitope rank and abundance across HLA alleles", fontsize=11, weight="bold")
+    ax = fig.add_axes([.105, .36, .86, .51])
+    ax.set(xscale="log", yscale="log", xlabel="Epitope rank within split (log scale)",
+           ylabel="Positive triplets per epitope (log scale)")
+    ax.minorticks_off()
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", color=GRID)
+
+    # Make the legend double as the row labels for the concentration measures.
+    columns = [(.44, "Top 1 / positives", "top_1"), (.70, "Top 10 / positives", "top_10"),
+               (.97, "Singletons / epitopes", "singletons")]
+    for x, title, _ in columns:
+        fig.text(x, .20, title, ha="right", color=MUTED)
+    styles = [("-", "o", 8), ("--", "s", 4.5), (":", "^", 3)]
     for i, (name, group) in enumerate(stats.items()):
-        left = .085 + .32 * i
-        fig.text(left + .11, .77, SPLIT_LABELS[name], ha="center",
-                 color=SPLIT_COLORS[name], weight="bold")
-        ax = fig.add_axes([left, .41, .22, .30])
-        ax.set_axisbelow(True)
-        ax.grid(axis="y", color=GRID)
-        ax.set_yticks([0, .5, 1], ["0%", "50%", "100%"])
-        ax.set_ylim(0, 1.08)
-        if log_scale:
-            ax.set_xscale("log")
-            ax.set_xlim(.8, maximum * 1.25)
-            ticks = [10**j for j in range(len(str(maximum)))]
-            ax.set_xticks(ticks, [str(k) if k < 1000 else f"{k // 1000}k" for k in ticks],
-                           fontsize=DETAIL_SIZE)
-            ax.minorticks_off()
-        else:
-            ax.set_xlim(.5, maximum + .5)
-            ax.set_xticks(range(1, maximum + 1, (maximum + 4) // 5))
-        total = group["distinct_epitopes"]
-        if total:
-            x = [int(k) for k in group["distribution"]]
-            y = [n / total for n in group["distribution"].values()]
-            ax.vlines(x, 0, y, color=SPLIT_COLORS[name], linewidth=1.2)
-            ax.scatter(x, y, s=14, color=SPLIT_COLORS[name], clip_on=False, zorder=3)
-        else:
-            ax.text(.5, .5, EMPTY, transform=ax.transAxes, ha="center")
-    xlabel = "Positive triplets per epitope" + (" (log scale)" if log_scale else "")
-    fig.text(.51, .30, xlabel, ha="center", color=MUTED)
-    for j, (title, key) in enumerate([("Top 1", "top_1"), ("Top 10", "top_10"),
-                                      ("Singletons", "singletons")]):
-        y = .21 - .08 * j
-        fig.text(.025, y, title, color=MUTED, fontsize=DETAIL_SIZE)
-        for i, group in enumerate(stats.values()):
+        color = SPLIT_COLORS[name]
+        ls, marker, size = styles[i]
+        # Nested markers keep coincident endpoints visible, even at a single rank.
+        style = dict(color=color, linestyle=ls, linewidth=1.4, marker=marker,
+                     markersize=size, markerfacecolor="none" if i < 2 else color)
+        y = .145 - .055 * i
+        fig.add_artist(Line2D([.03, .065, .10], [y] * 3, markevery=[1], transform=fig.transFigure, **style))
+        fig.text(.115, y, SPLIT_LABELS[name], color=color, weight="bold", va="center")
+        for x, _, key in columns:
             metric = group[key]
-            fig.text(.32 + .32 * i, y, ratio(metric["count"], metric["denominator"]),
-                     ha="right", fontsize=DETAIL_SIZE)
+            fig.text(x, y, ratio(metric["count"], metric["denominator"]), ha="right", va="center")
+
+        hist = group["distribution"]
+        values = [int(k) for k in sorted(hist, key=int, reverse=True) for _ in range(hist[k])]
+        if values:
+            line, = ax.step(range(1, len(values) + 1), values, where="post", gid=name,
+                            markevery=[0, -1] if len(values) > 1 else [0], **style)
+            # Keep every rank and small change in the exported long tail.
+            line.get_path().should_simplify = False
+
+    max_rank = max(g["distinct_epitopes"] for g in stats.values())
+    max_count = max((int(k) for g in stats.values() for k in g["distribution"]), default=1)
+    for axis, maximum, dense_limit in [(ax.xaxis, max_rank, 10000), (ax.yaxis, max_count, 100)]:
+        factors = (1, 2, 5) if maximum <= dense_limit else (1,)
+        ticks = [m * 10**j for j in range(len(str(maximum))) for m in factors if m * 10**j <= maximum]
+        if maximum <= 5:
+            ticks = range(1, maximum + 1)
+        axis.set_ticks(ticks, [f"{k:,}" for k in ticks])
+    # Keep the unit tick in view even if no split has a singleton.
+    ax.update_datalim([(1, 1)])
+    ax.margins(x=.04, y=.08)
     return fig
 
 

@@ -49,6 +49,29 @@ def test_independent_acceptance(tmp_path, case):
         assert expected["donor_reuse"]["train"]["max_uses"] > 1
 
 
+def test_epitope_ranks_across_hla(tmp_path):
+    args = write_case(tmp_path / "inputs", "two")
+    # Pin the additional receptors to training. Only the original shared
+    # peptide can supply the internal test, leaving no training singletons.
+    alleles = "A0201 A0101 A0301 A1101 A2402 A3201 B0702 B0801 C0702".split()
+    with Path(args[1]).open("a") as user, Path(args[args.index("--ref") + 1]).open("a") as ref:
+        user.write("CASSAAAAAAACF,GILGFVFTL,A0201,1\n")
+        for hla in alleles[1:]:
+            user.write(f"CASSAAAAAAAAF,GILGFVFTL,{hla},1\n")
+        for aa, count in zip("DEFG", [4, 3, 2, 2]):
+            ref.write(f"CASS{aa * 8}F,{aa * 9}\n")
+            for hla in alleles[:count]:
+                user.write(f"CASS{aa * 8}F,{aa * 9},{hla},1\n")
+        for aa in "ACY":
+            user.write(f"CASR{aa * 8}F,KLGGALQAKK,,1\n")
+    plain = run(args, tmp_path / "plain")
+    reported = run([*args, "--report"], tmp_path / "reported")
+    stats = verify_build(args, plain, reported)["epitope_abundance"]["train"]
+    assert stats["distribution"] == {"2": 2, "3": 1, "4": 1, "10": 1}
+    assert stats["top_1"]["count"] == 10 and stats["positives"] == 21
+    assert stats["singletons"]["fraction"] == 0
+
+
 @pytest.mark.parametrize("case", ["empty", "ranked", "missing", "mixed", "no_nine"])
 def test_inspect_denominators_and_release(tmp_path, case):
     if case == "empty":
@@ -125,6 +148,10 @@ def test_detect_corruption(tmp_path, monkeypatch):
     svg = report / "figures/split_summary.svg"
     marker = svg.read_bytes().split(b'id="split_summary-LineCollection_1"')[1].split(b'/>')[0]
     reject(svg, marker, marker.replace(b'M ', b'M 9', 1), "split_summary")
+    reject(report / "report.html", b"Distinct epitopes / split epitopes", b"Positives", "HTML abundance")
+    svg = report / "figures/epitope_abundance.svg"
+    curve = svg.read_bytes().split(b'id="epitope_abundance-train"')[1].split(b'/>')[0]
+    reject(svg, curve, curve.replace(b'M ', b'M 9', 1), "epitope_abundance.svg")
     reject(report / "report.html", b"base64,P", b"base64,Q", "embedded")
     used = {c for _, c, _, _, _ in result.pairs} | {p[-1] for p in result.pairs}
     unused = next(d for d in result.donors if d[0] not in used)

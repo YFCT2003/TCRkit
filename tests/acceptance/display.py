@@ -183,6 +183,9 @@ def build_page(rows, s, prose, sections):
               info["version"], info["encoding"], info["dimensions"], 3,
               "" if info["reason"] else f"2 {params['n_neighbors']} 0.1 42 1")
     assert 'alt="Actual and target shares of all positives' in sections["splits"]
+    assert 'alt="Positive triplets per epitope by within-split rank' in sections["abundance"]
+    assert "Both axes use logarithmic scales" in sections["abundance"]
+    assert sections["abundance"].count("<th>Distinct epitopes / split epitopes</th>") == 3, "HTML abundance"
     prose("splits", num(sum(g["rows"] for g in s["split_summary"]["splits"].values())), num(total))
     prose("abundance", 1, 10, 10, metric(a["train"]["top_1"]), metric(a["external_test"]["singletons"]))
     train = ov["epitope"]["intersection"]["train"]

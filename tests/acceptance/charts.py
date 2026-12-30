@@ -1,5 +1,6 @@
 """Match rendered labels, bar paths and scatter positions to source-derived values."""
 import re
+from collections import Counter
 from xml.etree import ElementTree
 
 import numpy as np
@@ -281,14 +282,35 @@ def build_chart(name, fig, root, labels, s, result, groups):
         assert f"Exported rows  ·  {sum(g['rows'] for g in s[name]['splits'].values()):,}" in labels
         match_labels(labels[-len(totals):], totals)
     elif name == "epitope_abundance":
-        metrics = []
-        for k, label in [("top_1", "Top 1"), ("top_10", "Top 10"), ("singletons", "Singletons")]:
-            metrics.extend([label, *(metric(g[k]) for g in s[name].values())])
+        ax, = fig.axes
+        assert ax.get_xscale() == ax.get_yscale() == "log"
+        assert "Epitope rank within split (log scale)" in labels
+        assert "Positive triplets per epitope (log scale)" in labels
+        metrics = ["Top 1 / positives", "Top 10 / positives", "Singletons / epitopes"]
+        assert len(ax.lines) == 3
+        for line, (key, group), style, color in zip(
+            ax.lines, s[name].items(), ["-", "--", ":"], ["#4477aa", "#228b83", "#aa6699"], strict=True
+        ):
+            metrics.extend([LABELS[key], *(metric(group[k]) for k in ("top_1", "top_10", "singletons"))])
+            # The positive pairs have already been matched to the CSVs, including HLA.
+            counts = Counter(e for split, _, e, _, _ in result.pairs if split == key)
+            values = sorted(counts.values(), reverse=True)
+            ranks = np.arange(1, group["distinct_epitopes"] + 1)
+            assert sum(values) == group["positives"]
+            np.testing.assert_array_equal(line.get_xdata(), ranks)
+            np.testing.assert_array_equal(line.get_ydata(), values)
+            assert line.get_drawstyle() == "steps-post" and line.get_linestyle() == style
+            node = root.find(f".//{{*}}g[@id='{name}-{key}']")
+            path = node.find("{*}path")
+            assert color in path.get("style")
+            vertices = np.array(re.findall(r"[ML] ([\d.-]+) ([\d.-]+)", path.get("d")), float)
+            steps = np.column_stack((np.repeat(ranks, 2)[1:], np.repeat(values, 2)[:-1]))
+            np.testing.assert_allclose(vertices, pixels(ax, steps), atol=1e-5, rtol=0)
+            ends = steps[[0, -1]] if len(ranks) > 1 else steps
+            marks = [(p.get("x"), p.get("y")) for p in node.findall(".//{*}use")]
+            np.testing.assert_allclose(np.array(marks, float), pixels(ax, ends), atol=1e-5, rtol=0)
+            assert all(ax.bbox.contains(*ax.transData.transform(point)) for point in ends)
         match_labels(labels[-len(metrics):], metrics)
-        for i, (ax, group) in enumerate(zip(fig.axes, s[name].values(), strict=True), 1):
-            xy = np.array([(int(k), v / group["distinct_epitopes"]) for k, v in group["distribution"].items()])
-            node = root.find(f".//{{*}}g[@id='{name}-PathCollection_{i}']")
-            points(ax, ax.collections[-1], node, xy)
     else:
         expected = heatmap(name, s)
         match_labels(labels[:len(expected)], expected)

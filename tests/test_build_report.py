@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -17,7 +18,7 @@ from baseline_cases import write_case
 from tcrkit import pipeline
 from tcrkit.checks import CheckError
 from tcrkit.cli import main
-from tcrkit.reporting import report
+from tcrkit.reporting import figures, report, splits
 
 TARGETS = {"train": .8, "internal_test": .1, "external_test": .1}
 CSVS = {f"{name}.csv" for name in TARGETS}
@@ -71,7 +72,7 @@ def assert_statistics(out):
     assert f"Exported rows  ·  {exported:,}" in labels["split_summary"]
     assert stats["cleaning"]["steps"][-1]["remaining"] == total
     assert stats["cleaning"]["positive_triplets"] == stats["split_summary"]["total_positives"] == total
-    # A one-epitope panel must still use integer triplet counts on the x axis.
+    # Logarithmic ticks still represent whole ranks and triplet counts.
     assert not any(re.fullmatch(r"\d+\.\d+", text or "") for text in labels["epitope_abundance"])
     for split, group in rows.items():
         counts = Counter(r["Epitope"] for r in group if r["Label"] == "1")
@@ -151,6 +152,22 @@ assert not {'matplotlib', 'jinja2', 'umap', 'tcrkit.reporting'}.intersection(sys
         assert stats["split_summary"]["splits"]["internal_test"]["distinct_hla"] == 2
         assert stats["epitope_abundance"]["internal_test"]["distribution"] == {"2": 1}
         assert stats["epitope_abundance"]["train"]["top_10"]["count"] == 10
+
+
+def test_abundance_preserves_long_ties_and_visible_ticks():
+    # Even when all minima exceed one, the log axis needs a visible reference.
+    stats = {key: splits._abundance(Counter({str(i): n for i in range(80)}))
+             for key, n in zip(TARGETS, (6, 7, 8))}
+    fig = figures._abundance(stats)
+    ax, = fig.axes
+    low, high = ax.get_ylim()
+    assert any(low <= tick <= high for tick in ax.get_yticks())
+    svg = BytesIO()
+    fig.savefig(svg, format="svg")
+    root = ElementTree.fromstring(svg.getvalue())
+    for key in TARGETS:
+        path = root.find(f".//{{*}}g[@id='{key}']/{{*}}path")
+        assert path.get("d").count("L ") == 2 * (80 - 1)
 
 
 def test_short_external_bar_retains_its_true_share(tmp_path):

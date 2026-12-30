@@ -355,8 +355,11 @@ The exported CSVs contain the actual sequences.
 - **5 · Split sizes.** Compare each bar (the split’s share of all positives)
   with its target line. Exported rows include positives and presumed negatives.
   Distinct receptors, epitopes and HLA alleles count both labels within each split.
-- **6 · Epitope abundance.** Top shares use positives within a split. The singleton
-  share uses distinct peptides within that split, pooling HLA alleles.
+- **6 · Epitope rank and abundance.** Each split ranks normalized epitopes by
+  decreasing positive triplet count across HLA alleles. Ties occupy consecutive
+  ranks. Both axes use logarithmic scales. Top 1 and Top 10 shares use all
+  positive triplets in the split. Singleton shares and the exact frequencies
+  in the expandable tables use distinct epitopes in that split.
 - **7–8 · Overlap and distance.** Two heatmaps share one SVG. Exact intersections
   and one-edit pairs count different things. Each distinct test sequence contributes
   one nearest distance per target. Both labels count, as do all comparable
