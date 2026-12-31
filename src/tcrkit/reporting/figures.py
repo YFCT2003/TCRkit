@@ -527,12 +527,13 @@ def umap_figure(field: str, projection: Projection) -> Figure:
     fig.supylabel("UMAP 2", fontsize=8, color=MUTED)
     # Adjust marker area for crowded panels without thinning the data.
     scale = max(.18, min(2.5, (1000 / n) ** .5))
+    is_epitope = field == "epitope"
     styles = {
-        "train": (SPLIT_COLORS["train"], "o", 9, .68),
-        "internal_test": (SPLIT_COLORS["internal_test"], "^", 23, .85),
-        "external_test": (SPLIT_COLORS["external_test"], "s", 25, .9),
-        "shared": ("#323a45", "D", 30, .95),
-        "background": ("#b7c5cf", "o", 7, .55),
+        "train": (SPLIT_COLORS["train"], "o", 2.25 if is_epitope else 4.95, .68),
+        "internal_test": (SPLIT_COLORS["internal_test"], "^", 3.22 if is_epitope else 10.35, .85),
+        "external_test": (SPLIT_COLORS["external_test"], "s", 3.25 if is_epitope else 11.25, .9),
+        "shared": ("#323a45", "D", 2.1 if is_epitope else 30, .95),
+        "background": ("#b7c5cf", "o", 1.75 if is_epitope else 4.2, .55),
     }
     labels = dict(SPLIT_LABELS)
     if info["shared"]:

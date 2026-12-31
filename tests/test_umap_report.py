@@ -109,10 +109,15 @@ def test_equal_units_and_visible_points(field):
             assert np.all(centers + marker.max * size <= ax.bbox.max)
 
 
-def check_views(fig, groups, ordered, xy, svg):
+def check_views(field, fig, groups, ordered, xy, svg):
     axes = fig.axes
     assert len(axes) == 4
     assert len({(ax.get_xlim(), ax.get_ylim()) for ax in axes}) == 1
+    areas = {
+        "cdr3b": dict(train=4.95, internal_test=10.35, external_test=11.25, background=4.2),
+        "epitope": dict(train=2.25, internal_test=3.22, external_test=3.25, shared=2.1, background=1.75),
+    }[field]
+    scale = max(.18, min(2.5, (1000 / len(ordered)) ** .5))
     shared = {s for s in ordered if sum(s in group for group in groups.values()) > 1}
     overview = {name: group - shared for name, group in groups.items()}
     overview["shared"] = shared
@@ -124,13 +129,13 @@ def check_views(fig, groups, ordered, xy, svg):
         layers = {key: values for key, values in layers.items() if values}
         assert [c.get_label() for c in ax.collections] == list(layers)
         for artist, members in zip(ax.collections, layers.values(), strict=True):
+            np.testing.assert_allclose(artist.get_sizes(), [areas[artist.get_label()] * scale])
             idx = [i for i, s in enumerate(ordered) if s in members]
             np.testing.assert_array_equal(artist.get_offsets(), xy[idx])
             node = root.find(f".//{{*}}g[@id='{svg.stem}-{artist.get_gid()}']")
             assert len(node.findall(".//{*}use")) == len(idx)
     first = axes[0].collections[0]
     assert 0 < first.get_alpha() < 1
-    assert all(first.get_sizes()[0] < c.get_sizes()[0] for c in axes[0].collections[1:])
 
 
 def test_joint_fits_and_plotted_memberships(tmp_path, monkeypatch):
@@ -200,7 +205,7 @@ def test_joint_fits_and_plotted_memberships(tmp_path, monkeypatch):
                 params["compatibility_layout"] = True
             assert info["parameters"] == params
             assert all(getattr(model, k) == v for k, v in params.items())
-            check_views(plots[index], groups, ordered, xy, out / f"report/figures/{svg}.svg")
+            check_views(field, plots[index], groups, ordered, xy, out / f"report/figures/{svg}.svg")
     assert random.getstate() == py_state
     np.testing.assert_equal(np.random.get_state(), np_state)
 
