@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tcrkit"
-version = "0.3.0"
+version = "0.4.0"
 description = "Build training and test CSVs for TCR-pMHC binding prediction"
 readme = "README.md"
 license = {file = "LICENSE"}
