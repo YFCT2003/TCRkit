@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "example_data"
+DATA = ROOT / "data"
 USER = DATA / "self_model/training.csv"
 PISTE = DATA / "PISTE/train_data.csv"
 EPI = DATA / "epiTCR/train.csv"
@@ -87,7 +87,7 @@ def assert_isolated(left, right):
 @pytest.fixture(scope="module")
 def sources():
     if not any(p.exists() for p in (USER, PISTE, EPI)):
-        pytest.skip("local example_data CSVs are not distributed")
+        pytest.skip("local CSVs under data/ are not distributed")
     return {p: read_source(p) for p in (USER, PISTE, EPI)}
 
 

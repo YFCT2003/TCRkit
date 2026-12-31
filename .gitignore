@@ -12,10 +12,10 @@ dist/
 /.tcrkit-*/
 runs/
 .hypothesis/
-example_data/*/*.csv
+/data/*/*.csv
 
 # PISTE 输入数据清单（本地使用）
-/example_data/PISTE/manifest.json
+/data/PISTE/manifest.json
 
 # Bundle the pinned HLA release and keep other local releases out of Git.
 /resources/ipd_imgt_hla/*/
