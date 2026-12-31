@@ -143,6 +143,19 @@ async function check(browser, source, artifacts, build) {
     await page.selectOption("#split", "");
     assert.ok(await page.locator('#abundance details[data-split="train"] table').isVisible());
     assert.equal(await page.locator("#lengths tbody tr:visible").count(), 33);
+
+    // Check navigation and print without Array.prototype.findLastIndex.
+    await page.addInitScript(() => { delete Array.prototype.findLastIndex; });
+    await page.reload();
+    await page.locator("#epitope").evaluate(el => el.scrollIntoView());
+    await page.waitForSelector('nav a[href="#epitope"][aria-current="location"]', { state: "attached", timeout: 3000 });
+    await page.selectOption("#split", "external_test");
+    const filtered = await readState();
+    assert.ok(filtered.hidden.includes(true) && filtered.open.includes(false));
+    await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+    assert.equal(await page.locator("details:not([open]), [data-split][hidden]").count(), 0);
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    assert.deepEqual(await readState(), filtered);
   }
   assert.deepEqual(errors, []);
   console.log(mode, count, "offline figures and downloads verified");

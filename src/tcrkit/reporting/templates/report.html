@@ -21,10 +21,10 @@
   "epitope_umap": ("13", "Epitope UMAP")
 } %}
 {% set parts = {
-  "cdr3": ("Part I · Input Data Quality", "Review the input rows and see how filtering changes eligibility."),
-  "splits": ("Part II · Dataset Composition and Isolation", "Compare split sizes, epitope frequencies and sequence distances across splits and references."),
-  "donors": ("Part III · Negative Sampling Analysis", "Check donor selection, reuse and length differences between labels."),
-  "cdr3_umap": ("Part IV · UMAP Visualization", "Explore the two-dimensional projections of receptors and epitopes.")
+  "cdr3": ("Part I · Input Data Quality", "See how filtering affects eligibility."),
+  "splits": ("Part II · Dataset Composition and Isolation", "Compare split sizes, epitope frequencies and sequence overlap."),
+  "donors": ("Part III · Negative Sampling Analysis", "Check donor selection, reuse and length differences by label."),
+  "cdr3_umap": ("Part IV · UMAP Visualization", "Explore receptor and epitope projections by split.")
 } %}
 {% macro part(key) %}
 {% if build %}<div class="part"><h2>{{ parts[key][0] }}</h2><p>{{ parts[key][1] }}</p></div>{% endif %}
@@ -104,20 +104,19 @@
 Review the column mapping and exclusion counts below.</p></div>
 {% endif %}
 {% if build %}
-<p><b>Independent checks passed</b> for comparable records in the supplied files.
+<p><b>Independent checks passed</b> for comparable records.
 Reference files supplied · {{ s.files | length - 1 }}. Seed · {{ s.seed }}.
-The input distributions and eligibility counts describe the user table unless a file is named.</p>
-<p class="hint">Choose a split to narrow the per-split tables. Figures, comparisons between sources
-and printed reports always show all splits.</p>
+Input statistics cover the user table unless otherwise noted.</p>
+<p class="hint">Only per-split tables change with the filter. Figures, comparisons and printouts include all splits.</p>
 {% else %}
-<p>No reference evidence was included. Additional positive targets in reference files can change multi-target exclusions and eligibility for both roles.</p>
+<p>No reference evidence included. Positive matches to other targets in references can exclude samples and donors.</p>
 <p>Leakage checks were not run. No splits or presumed negatives were generated.</p>
 {% endif %}
 {% if s.species.mapped %}
-<p>Species declarations among input rows · Human {{ "{:,}".format(s.species.human) }} · Other {{ "{:,}".format(s.species.other) }} · Missing species {{ "{:,}".format(s.species.missing) }}.
-{% if s.species.missing %}Blank values pass the species filter. Verify human origin separately for those rows.{% endif %}</p>
+<p>Input rows · Human {{ "{:,}".format(s.species.human) }} · Other {{ "{:,}".format(s.species.other) }} · Missing species {{ "{:,}".format(s.species.missing) }}.
+{% if s.species.missing %}Blank species pass the filter. Verify human origin for these rows.{% endif %}</p>
 {% else %}
-<p>Species was not mapped. No species filter was applied. Verify human TCR origin or supply <code>--species</code>.</p>
+<p>Species was not mapped. Verify human origin or supply <code>--species</code>.</p>
 {% endif %}
 <details><summary>Column mapping</summary>
   {% for file in s.files %}
@@ -132,14 +131,12 @@ and printed reports always show all splits.</p>
   {% set inputs = c.valid_input %}
   {% set positives = c.eligible_positives %}
   {% set label = "Human input rows with valid CDR3β" if s.species.mapped else "Valid input rows" %}
-  <p><b>{{ label }} · {{ "{:,}".format(inputs.denominator) }}</b>. We count every valid
-  {% if s.species.mapped %}human {% endif %}CDR3β row, including repeats, regardless of label or length.
-  <b>Eligible positive triplets · {{ "{:,}".format(positives.denominator) }}</b>. We count each triplet once after filtering
-  with {{ "user and reference evidence" if build else "user evidence alone" }}. Differences reflect both filtering and deduplication.</p>
+  <p><b>{{ label }} · {{ "{:,}".format(inputs.denominator) }}</b>. Includes repeats, all labels and all lengths.
+  <b>Eligible positive triplets · {{ "{:,}".format(positives.denominator) }}</b>. Each counts once after filtering
+  with {{ "user and reference evidence" if build else "user evidence alone" }}. Differences reflect filtering and deduplication.</p>
   {% if s.species.mapped %}
-  <p>Valid CDR3β rows excluded from the human input group for missing species · {{ "{:,}".format(c.valid_missing_species) }}.
-  {% if c.eligible_missing_species %}Eligible triplets with missing species · {{ "{:,}".format(c.eligible_missing_species) }}.
-  These remain in the positive group because blank species pass the eligibility filter.{% endif %}</p>
+  <p>Valid CDR3β rows with blank species (excluded from human inputs) · {{ "{:,}".format(c.valid_missing_species) }}.
+  {% if c.eligible_missing_species %}Eligible triplets whose retained record lacks species information · {{ "{:,}".format(c.eligible_missing_species) }}.{% endif %}</p>
   {% endif %}
   {{ chart("cdr3_length", "Normalized CDR3β length as a percentage of each group. " ~ label ~ " and eligible positive triplets.") }}
   <details><summary>Normalized lengths and percentages within each group</summary>
@@ -153,10 +150,9 @@ and printed reports always show all splits.</p>
     </table></div>
     {% else %}<p>No available data</p>{% endif %}
   </details>
-  <p>Within the target range after normalization across all valid CDR3β rows, regardless of species ·
-  <b>{{ ratio(c.in_range, c.valid_rows) }}</b>.</p>
-  <p>The leading C heuristic preserves valid sequences starting with C and adds C and F to the ends of others.
-  Trimmed sequences starting with C may miss padding. Complete sequences starting with another residue may receive extra residues.</p>
+  <p>In range after normalization (all valid CDR3β rows, any species) · <b>{{ ratio(c.in_range, c.valid_rows) }}</b>.</p>
+  <p>Under the leading C heuristic, valid sequences starting with C stay unchanged. Others gain a leading C and trailing F.
+  This can leave trimmed sequences incomplete or extend complete ones.</p>
   <div class="scroll"><table>
     <thead><tr><th>File</th><th>Kept</th><th>C/F added</th><th>Invalid</th></tr></thead>
     {% for file in s.files %}
@@ -172,8 +168,8 @@ and printed reports always show all splits.</p>
 <section id="epitope">
   {{ heading("epitope") }}
   <p>{{ e.task_length }}-mers among valid epitope rows · <b>{{ ratio(e.in_range, e.valid_rows) }}</b>.
-  {% if e.valid_rows != user.rows %}Coverage across all input rows · {{ ratio(e.in_range, user.rows) }}.{% endif %}
-  Counts include repeats, both labels and all species before filtering, even when the receptor is invalid.</p>
+  {% if e.valid_rows != user.rows %}Among all input rows · {{ ratio(e.in_range, user.rows) }}.{% endif %}
+  Counts include repeats, both labels and all species before filtering, even with invalid receptors.</p>
   {{ chart("epitope_length", "Input rows by epitope length before filtering. " ~ e.task_length ~ "-mers among valid epitopes · " ~ ratio(e.in_range, e.valid_rows)) }}
   {{ distribution("Invalid epitopes by reason", e.invalid_reasons, user.rows, "Reason") }}
   {{ distribution("Length counts", e.counts, e.valid_rows, "Length (aa)") }}
@@ -183,8 +179,8 @@ and printed reports always show all splits.</p>
     <div>
       {{ heading("hla") }}
       <p>Verified two-field HLA among all input rows · <b>{{ ratio(h.valid_rows, h.input_rows) }}</b>.</p>
-      <p>Allele and locus shares use only verified rows, including those with invalid values in other fields.
-      {% if h.other %}The chart groups alleles below the top 15 as <i>Other alleles</i>. Ties follow allele name order.{% endif %}</p>
+      <p>Allele and locus shares include all verified rows, even with other invalid fields.
+      {% if h.other %}Alleles outside the top 15 form <i>Other alleles</i>. Ties follow name order.{% endif %}</p>
     </div>
     {{ chart("hla_distribution", "HLA coverage across all input rows and allele shares among verified rows") }}
   </div>
@@ -197,13 +193,11 @@ and printed reports always show all splits.</p>
 </section>
 <section id="flow">
   {{ heading("flow") }}
-  <p>Eligible positive triplets per input row · <b>{{ ratio(flow.positive_triplets, flow.input_rows) }}</b>.
-  Eligible rows with the same normalized CDR3β, epitope and two-field HLA contribute one triplet.</p>
+  <p>Distinct eligible positives (normalized CDR3β, epitope, two-field HLA) / input rows · <b>{{ ratio(flow.positive_triplets, flow.input_rows) }}</b>.</p>
   {{ chart("cleaning_flow", "First exclusions and remaining rows at each step. Bars show the share of input rows remaining.") }}
-  <p><b>First exclusions</b> count only rows removed at this step. Subtract them from the previous
-  remaining count. <b>All hits</b> include rows removed earlier, so the same row can appear at several steps.</p>
-  <p>Multi-target exclusions use comparable positive evidence from {{ "the user and all reference files" if build else "the user table" }}.
-  Label conflicts use the complete user table before these steps.</p>
+  <p>Subtract <b>First exclusions</b> from the previous row count. <b>All hits</b> include earlier exclusions and can overlap.</p>
+  <p>Multi-target checks use comparable positives from {{ "all files" if build else "the user table" }}.
+  Conflict checks use the full user table.</p>
   <div class="scroll"><table>
     <thead><tr><th>Exclusion</th><th>First exclusions</th><th>Remaining</th><th>All hits</th></tr></thead>
     {% for step in flow.steps %}
@@ -212,10 +206,10 @@ and printed reports always show all splits.</p>
     {% endfor %}
   </table></div>
   {{ distribution("All positive exclusion codes", flow.reason_counts, flow.input_rows, "Reason") }}
-  <p>Donor eligibility is assessed separately.
-  <b>Eligible donor rows · {{ ratio(flow.donor_rows, flow.input_rows) }}</b> after donor triplet deduplication.
-  <b>Distinct donors · {{ "{:,}".format(flow.distinct_donors) }}</b> normalized CDR3β sequences among those rows.
-  Donors can have a different original peptide length or lack a verified target HLA. Eligibility does not imply use.</p>
+  <p>A donor is a CDR3β sequence available for negative sampling.
+  <b>Eligible donor rows · {{ ratio(flow.donor_rows, flow.input_rows) }}</b> after triplet deduplication.
+  <b>Distinct donors · {{ "{:,}".format(flow.distinct_donors) }}</b> (used or unused).
+  Peptide length may vary. HLA may be unverified.</p>
 </section>
 {% if build %}
 {% set summary = s.split_summary %}
@@ -226,9 +220,9 @@ and printed reports always show all splits.</p>
       {{ heading("splits") }}
       <p>The three CSVs contain <b>{{ "{:,}".format(summary.splits.values() | sum(attribute="rows")) }} rows</b>,
       including <b>{{ "{:,}".format(summary.total_positives) }} positive triplets</b>.</p>
-      <p>Bars show each split’s share of all positives. Vertical lines mark the targets.
-      Each positive has one generated presumed negative
-      with the same epitope and HLA. The paired ratio does not estimate binding prevalence.</p>
+      <p>Bars show shares of all positives. Lines mark targets.
+      Each positive pairs with a presumed negative for the same epitope and HLA.
+      Pairing cannot estimate binding prevalence.</p>
     </div>
     {{ chart("split_summary", "Actual and target shares of all positives, exported rows and distinct values") }}
   </div>
@@ -240,12 +234,11 @@ and printed reports always show all splits.</p>
       <td>{{ "{:,}".format(group.rows) }}</td></tr>
     {% endfor %}
   </table></div>
-  <p>Reference overlap can restrict test eligibility. Similar receptors stay together, internal epitopes
-  must occur in training and external epitopes must remain isolated. Each split also needs enough legal donors.
-  The observed shares alone cannot identify the effect of any one constraint.</p>
+  <p>Reference overlap, receptor grouping, epitope isolation and donor availability can shift split sizes.
+  Shares alone cannot identify the cause.</p>
   <details><summary>Distinct values in the exported rows</summary>
-    <p>Each column counts distinct values separately within a split across both labels.
-    The isolation checks also cover unused donors, which these CSV counts omit.</p>
+    <p>Each column counts distinct values across both labels per split.
+    Isolation checks also cover unused donors.</p>
     <table>
       <thead><tr><th>Split</th><th>CDR3β</th><th>Epitope</th><th>Two-field HLA</th></tr></thead>
       {% for name, group in summary.splits.items() %}
@@ -257,14 +250,11 @@ and printed reports always show all splits.</p>
 </section>
 <section id="abundance">
   {{ heading("abundance") }}
-  <p>Within each split, we rank distinct epitopes by positive triplet count, from highest to lowest.
-  We pool HLA alleles for each normalized epitope. Ties occupy consecutive ranks.
-  Both axes use logarithmic scales. The last marker shows the number of distinct epitopes
-  and the lowest observed count.</p>
+  <p>Each split ranks epitopes by decreasing positive count across HLA alleles. Ties occupy consecutive ranks.
+  Both axes use logarithmic scales. The last point gives the epitope total and minimum count.</p>
   {{ chart("epitope_abundance", "Positive triplets per epitope by within-split rank on logarithmic axes for Train, Internal and External") }}
-  <p>Top 1 and Top 10 measure the share of positives covered by the most frequent epitopes.
-  Top 10 includes all epitopes when fewer than ten occur. Singletons have one positive and are counted
-  as a share of distinct epitopes.</p>
+  <p>Top 1 and Top 10 show shares of positives. Top 10 includes all epitopes if fewer than ten occur.
+  Singletons are distinct epitopes with one positive.</p>
   <div class="scroll"><table>
     <thead><tr><th>Split</th><th>Top 1 / positives</th><th>Top 10 / positives</th><th>Singletons / epitopes</th></tr></thead>
     {% for name, group in s.epitope_abundance.items() %}
@@ -277,12 +267,10 @@ and printed reports always show all splits.</p>
   </table></div>
   {% set head = s.epitope_abundance.train.top_1 %}
   {% set rare = s.epitope_abundance.external_test.singletons %}
-  <p>The most frequent training epitope accounts for <b>{{ ratio(head.count, head.denominator) }}</b>
-  of training positives. Frequent epitopes carry more weight in scores pooled across rows.</p>
-  <p>In external testing, <b>{{ ratio(rare.count, rare.denominator) }}</b> of distinct epitopes
-  have just one positive example each, limiting the evidence for per-epitope evaluation.</p>
-  <p>Expand a split to see how many distinct epitopes have each exact positive count and
-  what share of that split’s distinct epitopes they represent.</p>
+  <p>Most frequent training epitope · <b>{{ ratio(head.count, head.denominator) }}</b> of training positives.
+  Frequent epitopes carry more weight in scores pooled across rows.</p>
+  <p>External singletons · <b>{{ ratio(rare.count, rare.denominator) }}</b> of distinct epitopes.
+  {% if rare.count %}A single positive limits per-epitope evaluation.{% endif %}</p>
   {% for name, group in s.epitope_abundance.items() %}
   <details data-split="{{ name }}"><summary>{{ split_labels[name] }} · {{ "{:,}".format(group.distinct_epitopes) }} distinct epitopes</summary>
     <table>
@@ -301,17 +289,14 @@ and printed reports always show all splits.</p>
 {%- endmacro %}
 <section id="overlap">
   {{ heading("overlap") }}
-  <p>Each diagonal counts distinct sequences in one source. Other cells count distinct sequences
-  shared by two sources. Each panel uses its own logarithmic colour scale, from zero to the largest
-  set size. Compare counts across panels using the printed values.</p>
+  <p>Diagonals show distinct sequences per source. Other cells show shared counts.
+  Each panel has its own log colour scale. Compare panels by count.</p>
   <p>Shared epitopes with training · Internal <b>{{ "{:,}".format(overlap.epitope.intersection.train.internal_test) }}</b>
   · External <b>{{ "{:,}".format(overlap.epitope.intersection.train.external_test) }}</b></p>
   {{ chart("sequence_overlap", "Distinct shared sequences by split and reference, with set sizes on the diagonal and separate log scales for CDR3β and epitopes") }}
-  <p>Figures 7 and 8 use positives and presumed negatives in the checked CSVs. The independent
-  isolation checks also cover unused donors. Each reference contributes all comparable sequences,
-  including negative and unlabelled rows and lengths outside the task range.
-  Each field is normalized and deduplicated separately. A row with only one comparable field
-  contributes to that field alone.</p>
+  <p>Figures 7 and 8 use both exported labels and all comparable reference sequences, including negative,
+  unlabelled and out-of-range records. Each field is normalized and deduplicated independently.
+  Isolation checks also cover unused donors.</p>
   <div class="scroll"><table>
     <thead><tr><th>Reference</th><th>Non-comparable CDR3β / rows</th><th>Non-comparable epitope / rows</th></tr></thead>
     {% for key, file in overlap.references.items() %}
@@ -319,15 +304,11 @@ and printed reports always show all splits.</p>
       <td>{{ ratio(file.non_comparable.epitope, file.rows) }}</td></tr>
     {% endfor %}
   </table></div>
-  <p>Training can overlap any reference. References can overlap each other.
-  Internal epitopes must occur in training and may overlap references.
-  External epitopes must be at least {{ s.min_epitope_distance }} edits from training, internal testing
-  and each reference. Test CDR3β sequences must be at least {{ s.min_cdr3_distance }} edits from
-  every other split and each reference.</p>
+  <p>References may overlap training, each other and internal epitopes. Internal epitopes must occur in training.
+  External epitopes require at least {{ s.min_epitope_distance }} edits from training, internal testing and each reference.
+  Test CDR3β sequences require at least {{ s.min_cdr3_distance }} edits from every other split and each reference.</p>
   <details><summary>Exact matches and one-edit pairs by source</summary>
-    <p>The last column counts pairs exactly one edit apart. Each combination of a distinct left
-    and right sequence counts once. A sequence with two one-edit neighbours contributes two pairs.
-    Each source pair appears once.</p>
+    <p>Each distinct left–right pair one edit apart counts once. Two neighbours give two pairs.</p>
     {% for field, label in fields %}
     <table>
       <caption>{{ label }}</caption>
@@ -343,15 +324,15 @@ and printed reports always show all splits.</p>
 </section>
 <section id="distance">
   {{ heading("distance") }}
-  <p>Each distinct test sequence from either exported label contributes its minimum distance once
-  per target, even when several sequences tie. Each insertion, deletion or substitution costs one edit.
-  The arrow runs from the test split to training or a reference. Each row shows counts and shares
-  of the <i>n</i> distinct queries with a comparable target in that direction.</p>
+  <p>Arrows point from test queries to training or a reference.
+  Each distinct test sequence contributes one minimum distance per target dataset, regardless of ties.
+  Percentages use the <i>n</i> queries with comparable targets.
+  Each insertion, deletion or substitution costs one edit.</p>
   {{ chart("nearest_distance", "Minimum edits from each distinct test sequence to training or a reference, with query counts and percentages by direction") }}
   {% set internal = s.nearest_distance.epitope.internal_test.train %}
   {% set external = s.nearest_distance.cdr3b.external_test.train %}
-  <p>Internal epitopes with an exact training match · <b>{{ ratio(internal.counts["0"], internal.denominator) }}</b>.
-  External CDR3β sequences at the minimum permitted training distance of {{ s.min_cdr3_distance }} edits ·
+  <p>Internal epitopes found in training · <b>{{ ratio(internal.counts["0"], internal.denominator) }}</b>.
+  External CDR3β at the minimum allowed distance from training ({{ s.min_cdr3_distance }} edits) ·
   <b>{{ ratio(external.counts.get(s.min_cdr3_distance | string, 0), external.denominator) }}</b>.</p>
   {% for field, label in fields %}
   <details><summary>{{ label }} · nearest distances by direction</summary>
@@ -386,16 +367,14 @@ and printed reports always show all splits.</p>
 {{ part("donors") }}
 <section id="donors">
   {{ heading("donors") }}
-  <p>User negatives help detect conflicting labels. Every exported <code>Label=0</code> row is a
-  presumed negative generated by pairing a donor from the same split with the positive’s epitope
-  and two-field HLA. Each pairing counts once, so a donor can contribute to different tiers.</p>
+  <p>User negatives help detect conflicts. Each exported presumed negative (<code>Label=0</code>) pairs a donor from the same split
+  with the positive’s epitope and two-field HLA. Each use counts and may fall in a different tier.</p>
   {{ chart("donor_distribution", "Pairings by tier as shares of all presumed negative rows per split, including repeated donors") }}
   {% set tiers = s.donor_distribution.train %}
   <p>Tier 4 accounts for <b>{{ ratio(tiers.counts["4"], tiers.denominator) }}</b> of training negatives.</p>
-  <p>Tier 1 has only class II evidence. Tier 2 has only class I evidence, with every two-field
-  allele verified and different from the target HLA. Tier 4 covers all other cases.
-  The ranking uses all positive evidence for each receptor from the user and references,
-  even when the peptide is missing or invalid.</p>
+  <p>Tier 1 requires class II evidence only. Tier 2 requires class I evidence only, with all two-field
+  alleles verified and different from the target. Tier 4 covers the rest.
+  Tiers use all positive evidence across files, even with missing or invalid peptides.</p>
   {{ donor_table("Tier counts by split", "tier", s.donor_distribution, "Tier", "Rows / presumed negatives") }}
   <h4>Independent checks on the staged CSVs</h4>
   <div class="scroll"><table>
@@ -409,18 +388,16 @@ and printed reports always show all splits.</p>
     </tr>
     {% endfor %}
   </table></div>
-  <p>Each epitope–HLA target has equal counts of both labels. No presumed negative matches a
-  known positive receptor–epitope pair in any input, across all HLA alleles. The isolation checks
-  cover all allocated donors, including unused donors, at a minimum CDR3β distance of
-  {{ s.min_cdr3_distance }} edits between splits and between each test split and all references.</p>
-  <p class="note">Neither the donor tier nor 1:1 pairing establishes biological nonbinding or estimates binding prevalence.</p>
+  <p>Each epitope–HLA pair has equal label counts. No presumed negative matches a known positive
+  receptor–epitope pair across any input or HLA. All allocated donors, including unused donors,
+  require at least {{ s.min_cdr3_distance }} CDR3β edits between splits and from each test split to every reference.</p>
+  <p class="note">Tiers and 1:1 pairing cannot establish biological nonbinding or estimate binding prevalence.</p>
 </section>
 <section id="reuse">
   {{ heading("reuse") }}
-  <p>Section 04 counts eligible donors. Here each distinct CDR3β actually used in the split’s
-  presumed negatives counts once. Multiplying each use count by its number of donors and summing
-  gives the number of pairings in Section 09. A donor can serve different epitope–HLA targets
-  within its split. Reusing a donor across splits would violate isolation.</p>
+  <p>Section 04 counts eligible donors. Here each distinct donor CDR3β used in a split counts once.
+  Multiply each usage count by its donor count and sum the products to obtain the total pairings in Section 09.
+  Donors can serve multiple targets within one split only.</p>
   {{ chart("donor_reuse", "Uses and positive overlap as shares of distinct donor CDR3β sequences used in each split") }}
   <div class="scroll"><table>
     <thead><tr><th>Split</th><th>Distinct donors used</th><th>Maximum uses</th><th>Also positive / donors used</th></tr></thead>
@@ -431,22 +408,19 @@ and printed reports always show all splits.</p>
     {% endfor %}
   </table></div>
   {% set shared = s.donor_reuse.external_test.positive_overlap %}
-  <p>In external testing, <b>{{ ratio(shared.count, shared.denominator) }}</b> of used donors also
-  appear among the split’s positives. The positive and presumed negative pairings use different epitopes.</p>
+  <p>External test donors also seen in that split’s positives · <b>{{ ratio(shared.count, shared.denominator) }}</b>.
+  {% if shared.count %}These donors pair with different epitopes under each label.{% endif %}</p>
   {{ donor_table("Uses per donor by split", "uses", s.donor_reuse, "Uses", "Distinct donors / donors used") }}
 </section>
 <section id="lengths">
   {{ heading("lengths") }}
-  <p>Each line shows the percentage of exported rows at each length within one split and label.
-  A donor contributes once per use, so repeated donors carry more weight.</p>
-  {{ chart("positive_negative_cdr3_length", "Two lines per split compare CDR3β length percentages for positives (solid line, filled dots) and presumed negatives (dashed line, open circles) on a shared scale.") }}
+  <p>Percentages use all exported rows within each split and label. Each donor use counts.</p>
+  {{ chart("positive_negative_cdr3_length", "Two lines per split compare CDR3β length frequencies on a shared scale. Solid lines and dots show positives. Dashed lines and rings show presumed negatives.") }}
   {% set lengths = s.positive_negative_cdr3_length.train %}
-  <p>When the percentages match, the dot and circle share a centre. Small differences can look
-  like an exact match. Check the counts below. In training, the number of distinct lengths is
-  {{ lengths.positive.counts | length }} for positives and
+  <p>Equal frequencies give concentric markers. Check counts for small differences.
+  Distinct training lengths · {{ lengths.positive.counts | length }} for positives and
   {{ lengths.presumed_negative.counts | length }} for presumed negatives.</p>
-  <p>Length differences can reveal differences in sample composition. They cannot show whether
-  a model used length to predict the label.</p>
+  <p>Length differences alone cannot show whether a model uses length.</p>
   <details><summary>Row counts and percentages by split, length and label</summary>
     <table>
       <thead><tr><th>Split</th><th>Length (aa)</th>
@@ -471,23 +445,20 @@ and printed reports always show all splits.</p>
 <section id="{{ name }}">
   {{ heading(name) }}
   {% if field == "cdr3b" %}
-  <p>Each receptor contributes its overlapping 2-mer frequencies across 400 possible pairs.
-  This representation loses global order. Different sequences can have identical frequencies
-  and still enter the fit separately.</p>
+  <p>Overlapping 2-mer frequencies (400 possible pairs) lose global order.
+  Distinct receptors with identical frequencies enter separately.</p>
   {% else %}
-  <p>Each 9-mer contributes nine ordered one-hot vectors of 20 residues each.
-  {% if not u.reason %}An epitope shared across splits has one diamond in the overview and
-  the same coordinates in every split that contains it.{% endif %}</p>
+  <p>Each 9-mer uses one-hot encoding over 20 amino acids at each position.
+  {% if not u.reason %}Each shared epitope has one diamond in the overview and the same coordinates in each panel.{% endif %}</p>
   {% endif %}
-  <p>The three checked CSVs contain <b>{{ "{:,}".format(u.union_size) }}</b> distinct {{ "epitope" if field == "epitope" else label }} sequences
-  across positive and presumed negative rows. Each sequence counts once, regardless of reuse.
-  Reference files and unused donors contribute no additional points.</p>
+  <p><b>{{ "{:,}".format(u.union_size) }}</b> distinct {{ "epitope" if field == "epitope" else label }} sequences
+  across both exported labels and all splits. References and unused donors add no points.</p>
   {{ chart(name, u.reason or label ~ " UMAP overview and split highlights") }}
   {% if u.reason %}
-  <p class="note">{{ u.reason }} The fit and overview both contain zero points.</p>
+  <p class="note">{{ u.reason }} No points fitted or plotted.</p>
   {% else %}
-  <p>All four panels use the same fit and axis ranges. The highlighted shares use the full union
-  as their denominator. <b>{{ ratio(u.shared, u.union_size) }}</b> belong to multiple splits.</p>
+  <p>Panels share one fit and axis ranges. Percentages use all distinct exported sequences.
+  Shared across splits · <b>{{ ratio(u.shared, u.union_size) }}</b>.</p>
   {% endif %}
   <details><summary>Fit settings and coverage</summary>
     <p>umap-learn {{ u.version }} · {{ u.encoding }} ({{ u.dimensions }} features) · {{ params.metric }} distance ·
@@ -505,8 +476,7 @@ and printed reports always show all splits.</p>
       {% endfor %}
     </table>
   </details>
-  <p class="note">Use this two-dimensional view for exploration only. Overlap or separation
-  in the projection cannot establish or rule out leakage.</p>
+  <p class="note">UMAP cannot establish or rule out leakage.</p>
 </section>
 {% endfor %}
 {% endif %}

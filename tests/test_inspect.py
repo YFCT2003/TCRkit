@@ -104,7 +104,7 @@ def test_length_comparison_empty_groups_and_species(user, row, mapped, inputs, p
     section = page.split('<section id="cdr3">')[1].split("</section>")[0]
     labels = figures["cdr3_length"]
     assert ("Human input rows" if mapped else "Valid input rows") in section
-    assert ("Eligible triplets with missing species" in section) == (mapped and positives > 0)
+    assert ("Eligible triplets whose retained record lacks species information" in section) == (mapped and positives > 0)
     if inputs or positives:
         assert "Share within group (%)" in labels and "10" in labels
         assert section.count("No available data") == (inputs + positives == 1)
@@ -114,6 +114,19 @@ def test_length_comparison_empty_groups_and_species(user, row, mapped, inputs, p
     else:
         assert "No available data" in labels and "No available data" in section
         assert "Share within group (%)" not in labels
+
+
+@pytest.mark.parametrize("blank_first", [True, False])
+def test_missing_species_describes_retained_row(user, blank_first):
+    blank = GOOD.replace("human", "")
+    user.write_text(HEADER + (blank + GOOD if blank_first else GOOD + blank), encoding="utf-8")
+    assert main(["inspect", str(user), *OPTIONS, "--species", "host"]) == 0
+    stats, page, _ = read_report(Path("inspect"))
+    c = stats["cdr3_length"]
+    assert c["valid_input"]["denominator"] == c["eligible_positives"]["denominator"] == 1
+    assert c["valid_missing_species"] == 1
+    assert c["eligible_missing_species"] == int(blank_first)
+    assert ("Eligible triplets whose retained record lacks species information · 1" in page) == blank_first
 
 
 @pytest.mark.parametrize("row, expected, donors", [

@@ -129,6 +129,8 @@ assert not {'matplotlib', 'jinja2', 'umap', 'tcrkit.reporting'}.intersection(sys
         assert data == (out / f"{name}.csv").read_bytes()
         assert hashlib.sha256(data).hexdigest() == digest
     stats, page = assert_statistics(out)
+    assert stats["epitope_abundance"]["external_test"]["singletons"]["count"] > 0
+    assert "A single positive limits per-epitope evaluation." in page
     for field in ("cdr3b", "epitope"):
         projection = stats["umap"][field]
         n = projection["union_size"]
@@ -152,6 +154,18 @@ assert not {'matplotlib', 'jinja2', 'umap', 'tcrkit.reporting'}.intersection(sys
         assert stats["split_summary"]["splits"]["internal_test"]["distinct_hla"] == 2
         assert stats["epitope_abundance"]["internal_test"]["distribution"] == {"2": 1}
         assert stats["epitope_abundance"]["train"]["top_10"]["count"] == 10
+
+
+def test_no_singleton_warning_when_external_epitopes_have_multiple_positives(tmp_path):
+    args = write_case(tmp_path / "inputs", "two")
+    with Path(args[1]).open("a", encoding="utf-8") as stream:
+        stream.write("CASSWWWWWWWWF,NLVPMVATV,A*01:01,1\n")
+    out = tmp_path / "out"
+    assert main([*args, "--out", str(out), "--report"]) == 0
+    stats, page = assert_statistics(out)
+    assert stats["epitope_abundance"]["external_test"]["distribution"] == {"2": 1}
+    assert "External singletons · <b>0 / 1 (0.00%)</b>" in page
+    assert "per-epitope evaluation" not in page
 
 
 def test_abundance_preserves_long_ties_and_visible_ticks():

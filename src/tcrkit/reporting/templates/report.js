@@ -11,7 +11,20 @@ function showSplit(value) {
   }
 }
 selector?.addEventListener("change", () => showSplit(selector.value));
+
+// Include all tables for both the button and the browser's Print command.
+let closedTables;
+window.addEventListener("beforeprint", () => {
+  showSplit("");
+  closedTables = document.querySelectorAll("details:not([open])");
+  for (const table of closedTables) table.open = true;
+});
+window.addEventListener("afterprint", () => {
+  for (const table of closedTables) table.open = false;
+  showSplit(selector?.value);
+});
 document.querySelector("#print").addEventListener("click", () => window.print());
+
 const menu = document.querySelector("#menu");
 const nav = document.querySelector("#toc");
 for (const control of document.querySelectorAll(".tools [hidden]")) control.hidden = false;
@@ -34,9 +47,9 @@ const links = [...nav.querySelectorAll("a")];
 const sections = links.map(link => document.getElementById(link.hash.slice(1)));
 function markSection() {
   const line = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 24;
-  let index = sections.findLastIndex(section => section.getBoundingClientRect().top <= line);
-  if (scrollY + innerHeight >= document.documentElement.scrollHeight - 1) {
-    index = sections.length - 1;
+  let index = sections.length - 1;
+  if (scrollY + innerHeight < document.documentElement.scrollHeight - 1) {
+    while (index >= 0 && sections[index].getBoundingClientRect().top > line) index--;
   }
   for (const [i, link] of links.entries()) {
     if (i === index) link.setAttribute("aria-current", "location");
@@ -47,15 +60,3 @@ window.addEventListener("scroll", markSection);
 window.addEventListener("resize", markSection);
 window.addEventListener("load", markSection);
 markSection();
-
-// Include all tables for both the button and the browser's Print command.
-let closedTables;
-window.addEventListener("beforeprint", () => {
-  showSplit("");
-  closedTables = document.querySelectorAll("details:not([open])");
-  for (const table of closedTables) table.open = true;
-});
-window.addEventListener("afterprint", () => {
-  for (const table of closedTables) table.open = false;
-  showSplit(selector?.value);
-});
