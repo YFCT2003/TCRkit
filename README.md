@@ -1,6 +1,6 @@
 # TCRkit
 
-## Description
+[![CI](https://github.com/YFCT2003/TCRkit/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/YFCT2003/TCRkit/actions/workflows/tests.yml)
 
 TCRkit is a Python toolkit for building reproducible, leakage-aware datasets
 for benchmarking TCR–pMHC binding predictors.
